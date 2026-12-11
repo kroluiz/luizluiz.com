@@ -4,21 +4,59 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Luiz</title>
+<link id="favicon" rel="icon" type="image/svg+xml" href="">
 <style>
+:root { --green: #6FA300; }
 body { min-height: 100vh; margin: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
-.smiley { width: 120px; height: 120px; animation: spin 12s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .smiley { animation: none; } }
+.links { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5em; }
+a, a:visited { color: var(--green); }
+.zone { padding: 5em; margin: -5em; }
+#whatever { transition: color 0.4s; }
+.zone:hover #whatever { color: var(--green); }
+
+/* "whatever" popup: early-2000s console-site style (chrome frame, green glow, pale green panel), shown while hovering or focusing the word */
+#whatever { position: relative; cursor: help; }
+.pop { display: none; position: absolute; z-index: 1; left: 50%; top: 100%; transform: translateX(-50%); padding-top: 10px; width: 360px; color: #1a1a1a; text-align: left; font: 13px Verdana, sans-serif; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
+#whatever:hover .pop, #whatever:focus .pop { display: block; }
+/* The card is shaped like a folder: a silver tab on its top-left whose right side slopes down into the card (the ::after curve).
+   The green title pill sits inside the tab and slopes the same way: its end is the tab's curve moved 4px inward (so the silver gap stays even), with a rounded bottom corner. */
+.pop-tab { display: inline-block; position: relative; margin-right: 56px; padding: 4px 0 0 4px; border-radius: 16px 0 0 0; background: #f6f6f6; vertical-align: bottom; }
+.pop-tab::after { content: ""; position: absolute; top: 0; right: -56px; width: 56px; height: 100%; background: #f6f6f6; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 24' preserveAspectRatio='none'%3E%3Cpath d='M0 0C30 0 26 24 56 24H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 24' preserveAspectRatio='none'%3E%3Cpath d='M0 0C30 0 26 24 56 24H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+.pop-title { display: block; position: relative; z-index: 1; margin-right: 4px; padding: 4px 14px; border-radius: 12px 0 0 4px; background: linear-gradient(90deg, #2E4A00, var(--green)); color: #fff; font-weight: bold; font-style: italic; text-shadow: 1px 1px 0 rgba(0,0,0,.4); }
+.pop-title::after { content: ""; position: absolute; top: 0; right: -41px; width: 41px; height: 100%; background: var(--green); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.1 0.1L10.0 0.4L12.5 1.0L14.8 1.6L16.8 2.5L18.7 3.4L20.5 4.5L22.1 5.7L23.7 7.0L25.3 8.4L26.8 9.9L28.3 11.5L29.9 13.1L31.5 14.7L33.2 16.4L35.0 18.0L35.5 18.4Q42.1 23.0 34.1 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.1 0.1L10.0 0.4L12.5 1.0L14.8 1.6L16.8 2.5L18.7 3.4L20.5 4.5L22.1 5.7L23.7 7.0L25.3 8.4L26.8 9.9L28.3 11.5L29.9 13.1L31.5 14.7L33.2 16.4L35.0 18.0L35.5 18.4Q42.1 23.0 34.1 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+.pop-frame { display: block; padding: 4px; border-radius: 0 14px 14px 14px; background: linear-gradient(#f6f6f6, #c9c9c9); }
+.pop-body { display: block; padding: 12px 14px; border-radius: 4px 10px 10px 10px; background: #D8E6BF; box-shadow: inset 0 1px 3px rgba(0,0,0,.25); line-height: 1.7; }
 </style>
+<script>
+// Rotating smiley tab icon: redraws the SVG about 30 times a second (one turn every 12s).
+// Turns --green while the mouse is in the .zone around the sentence, yellow otherwise.
+const icon = document.getElementById('favicon');
+const smiley = (deg, color) => 'data:image/svg+xml,' + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g transform="rotate(${deg} 50 50)">` +
+  `<circle cx="50" cy="50" r="45" fill="${color}" stroke="#000" stroke-width="7"/>` +
+  `<ellipse cx="36" cy="38" rx="6" ry="11"/><ellipse cx="64" cy="38" rx="6" ry="11"/>` +
+  `<path d="M24 58 Q50 86 76 58" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/></g></svg>`);
+let color = '#FFE000';
+// Angle comes from the clock, so the spin keeps a steady speed even if a frame is late.
+const draw = () => { icon.href = smiley((performance.now() / 17000 * 360) % 360, color); };
+draw();
+setInterval(draw, 33);
+document.addEventListener('DOMContentLoaded', () => {
+  const zone = document.querySelector('.zone');
+  const green = getComputedStyle(document.documentElement).getPropertyValue('--green').trim();
+  zone.addEventListener('mouseenter', () => { color = green; draw(); });
+  zone.addEventListener('mouseleave', () => { color = '#FFE000'; draw(); });
+});
+</script>
 </head>
 <body>
-<svg class="smiley" viewBox="0 0 100 100" aria-hidden="true">
-  <circle cx="50" cy="50" r="46" fill="#FFE000" stroke="#000" stroke-width="5"/>
-  <ellipse cx="36" cy="38" rx="5" ry="10" fill="#000"/>
-  <ellipse cx="64" cy="38" rx="5" ry="10" fill="#000"/>
-  <path d="M24 58 Q50 86 76 58" fill="none" stroke="#000" stroke-width="6" stroke-linecap="round"/>
-</svg>
-<h1>Luiz</h1>
-<p>Hello.</p>
+<div class="zone"><p>hello im luiz, i can do <span id="whatever" tabindex="0">whatever<span class="pop" role="tooltip"><span class="pop-tab"><span class="pop-title">literally WHATEVER you may want</span></span><span class="pop-frame">
+      <span class="pop-body">I've spent the last 8 years building and maintaining whatever bullshit you imagine, from small to big ISP L2/L3 networks, PSTN network, data intensive applications(<b>mostly</b> around observability :3), eBPF and loots of observability stuff</span>
+</span></span></span> you want on the computer and you can find me on:</p></div>
+<ul class="links">
+  <li><a target="_blank" href="https://x.com/daslemir">X</a></li>
+  <li><a href="mailto:luizeduardokrolpereira@gmail.com">email</a></li>
+</ul>
+<script src="cars.js"></script>
 </body>
 </html>
