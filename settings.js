@@ -87,7 +87,8 @@
     const rect = side.getBoundingClientRect(), v = view(), G = geo().points[open1];
     let best = null, bd = 14;
     for (const k of Object.keys(G)) {
-      const [px, py] = toPx(G[k], v), d = Math.hypot(px - (e.clientX - rect.left), py - (e.clientY - rect.top));
+      const z = rect.width / side.clientWidth;   // page zoom (--ui-scale)
+      const [px, py] = toPx(G[k], v), d = Math.hypot(px - (e.clientX - rect.left) / z, py - (e.clientY - rect.top) / z);
       if (d < bd) { bd = d; best = k; }
     }
     return best;
@@ -99,7 +100,8 @@
   side.addEventListener('pointermove', e => {
     if (!dragKey) { hover = jointAt(e); side.style.cursor = hover ? 'grab' : 'crosshair'; return; }
     const rect = side.getBoundingClientRect();
-    geo().set(open1, dragKey, fromPx(e.clientX - rect.left, e.clientY - rect.top, view()));
+    const z = rect.width / side.clientWidth;
+    geo().set(open1, dragKey, fromPx((e.clientX - rect.left) / z, (e.clientY - rect.top) / z, view()));
   });
   const endDrag = () => { dragKey = null; side.style.cursor = hover ? 'grab' : 'crosshair'; };
   side.addEventListener('pointerup', endDrag);

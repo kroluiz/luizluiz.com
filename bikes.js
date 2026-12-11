@@ -12,9 +12,10 @@
 
   const TILT = 0.6;                       // camera angle, same as the cars
   const UP = Math.sqrt(1 - TILT * TILT);  // how much height shows on screen
+  const RIDE_SCALE = 1;                   // size of the whole ride (riders, jumps, speeds); 1 = original, independent of the page's --ui-scale
   const SCALE = 15;                       // pixels per model unit (a rider is ~3.4 units tall)
-  const MAX_BIKES = 2;
-  const SPAWN_MIN = 7, SPAWN_MAX = 14;    // seconds between new riders
+  const MAX_BIKES = 4;
+  const SPAWN_MIN = 2, SPAWN_MAX = 8;    // seconds between new riders
   const DOWN = Math.PI / 2;               // the screen is a slope: riders always head down it
   const GRAVITY = 300;                    // px/s² pulling down the slope: the straighter down, the faster
   const DRAG = .9;                        // slows riders back toward their pedaling speed
@@ -26,19 +27,22 @@
   const rand = ([a, b]) => a + Math.random() * (b - a);
   const DIRT = '#8a6a3a';
   const BERM_CHANCE = .3;      // share of planned tricks that are an S of berms instead
-  const REVEAL = 2.4;          // jumps and berms are drawn out this many times faster than the rider moves
+  const REVEAL = 2;          // jumps and berms are drawn out this many times faster than the rider moves
 
   const green = getComputedStyle(document.documentElement).getPropertyValue('--green').trim() || '#6FA300';
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none';   // over the text, under the popups
   document.body.prepend(canvas);
   const ctx = canvas.getContext('2d');
-  let W, H;
+  let W, H, K = 1;
   const resize = () => {
     const dpr = devicePixelRatio || 1;
-    W = innerWidth; H = innerHeight;
+    // the whole ride is drawn K times bigger (RIDE_SCALE); everything inside works in unscaled px,
+    // so screen and mouse positions get divided by K
+    K = RIDE_SCALE;
+    W = innerWidth / K; H = innerHeight / K;
     canvas.width = W * dpr; canvas.height = H * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr * K, 0, 0, dpr * K, 0, 0);
   };
   addEventListener('resize', resize); resize();
 
@@ -431,7 +435,7 @@
   const readText = () => {
     textRects = [...document.querySelectorAll('.zone p, .links')].map(el => {
       const r = el.getBoundingClientRect();
-      return [r.left, r.top / TILT, r.right, r.bottom / TILT];
+      return [r.left / K, r.top / K / TILT, r.right / K, r.bottom / K / TILT];
     });
   };
   // distance along the rider's line where it enters and leaves a rectangle (or null if it misses it)
@@ -524,12 +528,12 @@
     return Math.hypot(sx - cx, sy - cy) < 40;
   });
   addEventListener('mousemove', e => {
-    mouse = [e.clientX, e.clientY / TILT];
-    document.documentElement.style.cursor = bikeAt(e.clientX, e.clientY) ? 'pointer' : '';
+    mouse = [e.clientX / K, e.clientY / K / TILT];
+    document.documentElement.style.cursor = bikeAt(e.clientX / K, e.clientY / K) ? 'pointer' : '';
   });
   addEventListener('click', e => {
     if (e.target.closest('a, .pop')) return;
-    const b = bikeAt(e.clientX, e.clientY);
+    const b = bikeAt(e.clientX / K, e.clientY / K);
     if (b) { b.following = !b.following; b.age = 0; }
   });
 

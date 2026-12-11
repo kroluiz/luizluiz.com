@@ -6,7 +6,11 @@
 <title>Luiz</title>
 <link id="favicon" rel="icon" type="image/svg+xml" href="">
 <style>
-:root { --green: #6FA300; }
+:root { --green: #6FA300; --ui-scale: 1; }
+/* bigger by default on big screens: 125% from full HD, 150% from quad HD (riders keep their own size: RIDE_SCALE in bikes.js) */
+@media (min-width: 1600px) { :root { --ui-scale: 1.25; } }
+@media (min-width: 2200px) { :root { --ui-scale: 1.5; } }
+.zone, .links, .settings, .settings-btn { zoom: var(--ui-scale); }
 body { min-height: 100vh; margin: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
 .links { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5em; }
 a, a:visited { color: var(--green); }
@@ -20,19 +24,19 @@ a, a:visited { color: var(--green); }
 .hint:hover .pop, .hint:focus .pop { display: block; }
 /* The card is shaped like a folder: a silver tab on its top-left whose right side slopes down into the card (the ::after curve).
    The green title pill sits inside the tab and slopes the same way: its end is the tab's curve moved 4px inward (so the silver gap stays even), with a rounded bottom corner. */
-.pop-tab { display: inline-block; position: relative; margin-right: 56px; padding: 4px 0 0 4px; border-radius: 16px 0 0 0; background: #f6f6f6; vertical-align: bottom; }
-.pop-tab::after { content: ""; position: absolute; top: 0; right: -56px; width: 56px; height: 100%; background: #f6f6f6; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 24' preserveAspectRatio='none'%3E%3Cpath d='M0 0C30 0 26 24 56 24H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 24' preserveAspectRatio='none'%3E%3Cpath d='M0 0C30 0 26 24 56 24H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+.pop-tab { display: block; width: fit-content; position: relative; z-index: 1; margin: 0 56px -1px 0; padding: 4px 0 1px 4px; border-radius: 16px 0 0 0; background: #f6f6f6; }   /* overlaps the card by 1px: no seam */
+.pop-tab::after { content: ""; position: absolute; top: 0; right: -55px; width: 56px;   /* 1px overlap: no seam at odd zoom levels */ height: 100%; background: #f6f6f6; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 24' preserveAspectRatio='none'%3E%3Cpath d='M0 0C30 0 26 24 56 24H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 24' preserveAspectRatio='none'%3E%3Cpath d='M0 0C30 0 26 24 56 24H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
 .pop-title { display: block; position: relative; z-index: 1; margin-right: 4px; padding: 4px 14px; border-radius: 12px 0 0 4px; background: linear-gradient(90deg, #2E4A00, var(--green)); color: #fff; font-weight: bold; font-style: italic; text-shadow: 1px 1px 0 rgba(0,0,0,.4); }
-.pop-title::after { content: ""; position: absolute; top: 0; right: -41px; width: 41px; height: 100%; background: var(--green); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.1 0.1L10.0 0.4L12.5 1.0L14.8 1.6L16.8 2.5L18.7 3.4L20.5 4.5L22.1 5.7L23.7 7.0L25.3 8.4L26.8 9.9L28.3 11.5L29.9 13.1L31.5 14.7L33.2 16.4L35.0 18.0L35.5 18.4Q42.1 23.0 34.1 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.1 0.1L10.0 0.4L12.5 1.0L14.8 1.6L16.8 2.5L18.7 3.4L20.5 4.5L22.1 5.7L23.7 7.0L25.3 8.4L26.8 9.9L28.3 11.5L29.9 13.1L31.5 14.7L33.2 16.4L35.0 18.0L35.5 18.4Q42.1 23.0 34.1 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+.pop-title::after { content: ""; position: absolute; top: 0; right: -40px; width: 41px; height: 100%; background: var(--green); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.3 0.1L10.2 0.5L12.8 1.0L15.1 1.8L17.2 2.6L19.2 3.7L21.0 4.8L22.7 6.1L24.3 7.5L25.9 9.0L27.5 10.6L29.1 12.3L30.8 14.0L32.2 15.4L37.4 20.5Q39.9 23.0 36.4 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.3 0.1L10.2 0.5L12.8 1.0L15.1 1.8L17.2 2.6L19.2 3.7L21.0 4.8L22.7 6.1L24.3 7.5L25.9 9.0L27.5 10.6L29.1 12.3L30.8 14.0L32.2 15.4L37.4 20.5Q39.9 23.0 36.4 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
 .pop-frame { display: block; padding: 4px; border-radius: 0 14px 14px 14px; background: linear-gradient(#f6f6f6, #c9c9c9); }
 .pop-body { display: block; padding: 12px 14px; border-radius: 4px 10px 10px 10px; background: #D8E6BF; box-shadow: inset 0 1px 3px rgba(0,0,0,.25); line-height: 1.7; }
 /* .pop-right: mirrored card, with the tab at the top-right and its slope on the left */
 .pop-right { text-align: right; left: auto; right: -14px; }   /* right end of the card sits under the word */
 .pop-right .pop-frame { text-align: left; border-radius: 14px 0 14px 14px; }
-.pop-right .pop-tab { margin: 0 0 0 56px; padding: 4px 4px 0 0; border-radius: 0 16px 0 0; }
-.pop-right .pop-tab::after { right: auto; left: -56px; transform: scaleX(-1); }
+.pop-right .pop-tab { margin: 0 0 -1px auto; padding: 4px 4px 1px 0; border-radius: 0 16px 0 0; }
+.pop-right .pop-tab::after { right: auto; left: -55px; transform: scaleX(-1); }
 .pop-right .pop-title { margin: 0 0 0 4px; border-radius: 0 12px 4px 0; background: linear-gradient(270deg, #2E4A00, var(--green)); }
-.pop-right .pop-title::after { right: auto; left: -41px; transform: scaleX(-1); }
+.pop-right .pop-title::after { right: auto; left: -40px; transform: scaleX(-1); }
 .pop-right .pop-body { border-radius: 10px 4px 10px 10px; }
 
 /* settings: pill button at the bottom-right, and a centered panel in the same style as the popups */
