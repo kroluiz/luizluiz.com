@@ -11,13 +11,13 @@ body { min-height: 100vh; margin: 0; display: flex; flex-direction: column; just
 .links { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5em; }
 a, a:visited { color: var(--green); }
 .zone { padding: 5em; margin: -5em; }
-#whatever { transition: color 0.4s; }
-.zone:hover #whatever { color: var(--green); }
+.hint { transition: color 0.4s; }
+.zone:hover .hint { color: var(--green); }
 
-/* "whatever" popup: early-2000s console-site style (chrome frame, green glow, pale green panel), shown while hovering or focusing the word */
-#whatever { position: relative; cursor: help; }
-.pop { display: none; position: absolute; z-index: 1; left: 50%; top: 100%; transform: translateX(-50%); padding-top: 10px; width: 360px; color: #1a1a1a; text-align: left; font: 13px Verdana, sans-serif; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
-#whatever:hover .pop, #whatever:focus .pop { display: block; }
+/* Popup on hint words ("luiz", "whatever"): early-2000s console-site style (chrome frame, green glow, pale green panel), shown while hovering or focusing the word */
+.hint { position: relative; cursor: help; }
+.pop { display: none; position: absolute; z-index: 1; left: -14px; top: 100%;   /* left end of the card sits under the word */ padding-top: 10px; width: 360px; color: #1a1a1a; text-align: left; font: 13px Verdana, sans-serif; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
+.hint:hover .pop, .hint:focus .pop { display: block; }
 /* The card is shaped like a folder: a silver tab on its top-left whose right side slopes down into the card (the ::after curve).
    The green title pill sits inside the tab and slopes the same way: its end is the tab's curve moved 4px inward (so the silver gap stays even), with a rounded bottom corner. */
 .pop-tab { display: inline-block; position: relative; margin-right: 56px; padding: 4px 0 0 4px; border-radius: 16px 0 0 0; background: #f6f6f6; vertical-align: bottom; }
@@ -26,6 +26,40 @@ a, a:visited { color: var(--green); }
 .pop-title::after { content: ""; position: absolute; top: 0; right: -41px; width: 41px; height: 100%; background: var(--green); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.1 0.1L10.0 0.4L12.5 1.0L14.8 1.6L16.8 2.5L18.7 3.4L20.5 4.5L22.1 5.7L23.7 7.0L25.3 8.4L26.8 9.9L28.3 11.5L29.9 13.1L31.5 14.7L33.2 16.4L35.0 18.0L35.5 18.4Q42.1 23.0 34.1 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 41 23' preserveAspectRatio='none'%3E%3Cpath d='M0 0H4.0L7.1 0.1L10.0 0.4L12.5 1.0L14.8 1.6L16.8 2.5L18.7 3.4L20.5 4.5L22.1 5.7L23.7 7.0L25.3 8.4L26.8 9.9L28.3 11.5L29.9 13.1L31.5 14.7L33.2 16.4L35.0 18.0L35.5 18.4Q42.1 23.0 34.1 23.0H0Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
 .pop-frame { display: block; padding: 4px; border-radius: 0 14px 14px 14px; background: linear-gradient(#f6f6f6, #c9c9c9); }
 .pop-body { display: block; padding: 12px 14px; border-radius: 4px 10px 10px 10px; background: #D8E6BF; box-shadow: inset 0 1px 3px rgba(0,0,0,.25); line-height: 1.7; }
+/* .pop-right: mirrored card, with the tab at the top-right and its slope on the left */
+.pop-right { text-align: right; left: auto; right: -14px; }   /* right end of the card sits under the word */
+.pop-right .pop-frame { text-align: left; border-radius: 14px 0 14px 14px; }
+.pop-right .pop-tab { margin: 0 0 0 56px; padding: 4px 4px 0 0; border-radius: 0 16px 0 0; }
+.pop-right .pop-tab::after { right: auto; left: -56px; transform: scaleX(-1); }
+.pop-right .pop-title { margin: 0 0 0 4px; border-radius: 0 12px 4px 0; background: linear-gradient(270deg, #2E4A00, var(--green)); }
+.pop-right .pop-title::after { right: auto; left: -41px; transform: scaleX(-1); }
+.pop-right .pop-body { border-radius: 10px 4px 10px 10px; }
+
+/* settings: pill button at the bottom-right, and a centered panel in the same style as the popups */
+.settings-btn { position: fixed; right: 16px; bottom: 16px; z-index: 12; padding: 4px 14px; border: 0; border-radius: 12px 12px 12px 4px; background: linear-gradient(90deg, #2E4A00, var(--green)); color: #fff; font: italic bold 13px Verdana, sans-serif; text-shadow: 1px 1px 0 rgba(0,0,0,.4); cursor: pointer; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
+.settings-backdrop { position: fixed; inset: 0; z-index: 10; background: rgba(255,255,255,.55); }
+.settings { position: fixed; z-index: 11; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100vw - 32px)); color: #1a1a1a; text-align: left; font: 13px Verdana, sans-serif; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
+.settings[hidden], .settings-backdrop[hidden] { display: none; }
+.settings h2 { margin: 0 0 8px; font-size: 13px; font-style: italic; color: #2E4A00; }
+.viewer { display: flex; gap: 10px; }
+.viewer figure { flex: 1; margin: 0; padding: 6px; border-radius: 8px; background: #fff; box-shadow: inset 0 1px 3px rgba(0,0,0,.2); text-align: center; }
+.viewer figure { cursor: zoom-in; }
+.viewer figure:hover { box-shadow: inset 0 0 0 1px var(--green), inset 0 1px 3px rgba(0,0,0,.2); }
+.viewer canvas { display: block; width: 100%; height: 150px; }
+.settings.wide { width: min(820px, calc(100vw - 32px)); }
+.bike-detail { border-radius: 8px; background: #fff; box-shadow: inset 0 1px 3px rgba(0,0,0,.2); }
+.bike-detail canvas { display: block; width: 100%; height: min(420px, 55vh); cursor: grab; touch-action: none; }
+.bike-detail canvas:active { cursor: grabbing; }
+.settings .hint-text { color: #555; font-size: 12px; }
+.settings [hidden] { display: none; }
+/* frame editor: side view with draggable joints, next to a live 3D view */
+.frame-editor { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
+.frame-editor canvas { display: block; width: 100%; height: min(380px, 50vh); border-radius: 8px; background: #fff; box-shadow: inset 0 1px 3px rgba(0,0,0,.2); touch-action: none; }
+.frame-editor .fe-side { cursor: crosshair; }
+.fe-status { min-height: 1.4em; margin-top: 6px; color: #2E4A00; font-style: italic; }
+.viewer figcaption { font-weight: bold; font-style: italic; color: #2E4A00; }
+.settings-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+.settings-close { border: 0; background: none; color: #2E4A00; font: inherit; text-decoration: underline; cursor: pointer; }
 </style>
 <script>
 // Rotating smiley tab icon: redraws the SVG about 30 times a second (one turn every 12s).
@@ -50,13 +84,44 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 </head>
 <body>
-<div class="zone"><p>hello im luiz, i can do <span id="whatever" tabindex="0">whatever<span class="pop" role="tooltip"><span class="pop-tab"><span class="pop-title">literally WHATEVER you may want</span></span><span class="pop-frame">
-      <span class="pop-body">I've spent the last 8 years building and maintaining whatever bullshit you imagine, from small to big ISP L2/L3 networks, PSTN network, data intensive applications(<b>mostly</b> around observability :3), eBPF and loots of observability stuff</span>
+<div class="zone"><p>hello im <span class="hint" tabindex="0">luiz<span class="pop pop-right" role="tooltip"><span class="pop-tab"><span class="pop-title">about me</span></span><span class="pop-frame">
+      <span class="pop-body">later</span></span></span></span>, i can do <span class="hint" tabindex="0">whatever<span class="pop" role="tooltip"><span class="pop-tab"><span class="pop-title">literally WHATEVER you may want</span></span><span class="pop-frame">
+      <span class="pop-body">later</span>
 </span></span></span> you want on the computer and you can find me on:</p></div>
 <ul class="links">
   <li><a target="_blank" href="https://x.com/daslemir">X</a></li>
   <li><a href="mailto:luizeduardokrolpereira@gmail.com">email</a></li>
 </ul>
-<script src="cars.js"></script>
+<!-- drifting cars: off for now (code kept in cars.js, saved for an easter egg) -->
+<!-- <script src="cars.js"></script> -->
+<script src="bikes.js"></script>
+
+<button class="settings-btn" type="button">settings</button>
+<div class="settings-backdrop" hidden></div>
+<div class="settings" role="dialog" aria-label="settings" hidden>
+  <span class="pop-tab"><span class="pop-title">settings</span></span>
+  <div class="pop-frame"><div class="pop-body">
+    <h2>bike viewer <span class="hint-text">click a bike to open it</span></h2>
+    <div class="bike-detail" hidden><canvas></canvas></div>
+    <div class="frame-editor" hidden><canvas class="fe-side"></canvas><canvas class="fe-3d"></canvas></div>
+    <div class="fe-status" hidden></div>
+    <div class="viewer">
+      <figure><canvas data-bike="bmx"></canvas><figcaption>BMX</figcaption></figure>
+      <figure><canvas data-bike="dh"></canvas><figcaption>downhill</figcaption></figure>
+    </div>
+    <div class="settings-foot">
+      <label><input type="checkbox" id="viewer-rider"> show rider</label>
+      <span class="hint-text detail-hint" hidden>drag to rotate</span>
+      <span>
+        <button class="settings-close fe-toggle" type="button" hidden>edit frame</button>
+        <button class="settings-close fe-reset" type="button" hidden>reset</button>
+        <button class="settings-close fe-copy" type="button" hidden>copy geometry</button>
+        <button class="settings-close settings-back" type="button" hidden>back</button>
+        <button class="settings-close" type="button">close</button>
+      </span>
+    </div>
+  </div></div>
+</div>
+<script src="settings.js"></script>
 </body>
 </html>
