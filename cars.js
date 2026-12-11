@@ -8,6 +8,7 @@
   const SCALE = 16;            // pixels per model unit (a car is ~4.4 units long, so ~70px)
   const MAX_CARS = 3;
   const SPAWN_MIN = 5, SPAWN_MAX = 12;   // seconds between new cars
+  const SOLID_CHANCE = .5;     // share of cars drawn solid (lines behind the body hidden); the rest are see-through wireframe
 
   const green = getComputedStyle(document.documentElement).getPropertyValue('--green').trim() || '#6FA300';
   const canvas = document.createElement('canvas');
@@ -41,6 +42,7 @@
   const wb = [pt(-1.9, 1.25, .95), pt(-1.9, 1.25, -.95), pt(-2.3, 1.25, -.95), pt(-2.3, 1.25, .95)];
   line(wp[0], wb[0]); line(wp[1], wb[1]); quad(...wb);
   // wheels: octagons on each corner
+  const wheels = [];
   for (const [wx, wz] of [[1.35, .92], [1.35, -.92], [-1.35, .92], [-1.35, -.92]]) {
     const ring = [];
     for (let i = 0; i < 8; i++) {
@@ -48,21 +50,72 @@
       ring.push(pt(wx + Math.cos(a) * .36, .36 + Math.sin(a) * .36, wz));
     }
     for (let i = 0; i < 8; i++) line(ring[i], ring[(i + 1) % 8]);
+    wheels.push({ ring, side: Math.sign(wz) });
   }
   const rearWheels = [[-1.35, .92], [-1.35, -.92]];
+
+  // the same model as solid faces (lists of point indices), used for solid cars.
+  // the lower body and the cabin are each convex, so any of their faces turned away from the camera is hidden.
+  const BODY_LEFT = [b[3], b[0], t[0], t[3]], BODY_RIGHT = [b[1], b[2], t[2], t[1]];
+  const BODY = [[b[0], b[1], t[1], t[0]], [b[2], b[3], t[3], t[2]], BODY_LEFT, BODY_RIGHT, [...t], [...b]];
+  const CABIN = [[...r], [w[0], w[1], r[1], r[0]], [w[2], w[3], r[3], r[2]], [w[3], w[0], r[0], r[3]], [w[1], w[2], r[2], r[1]]];
+  const WING = [...wb];
 
   // ground coordinates (gx, gy) are screen x and "unsquashed" screen y
   const toScreen = (gx, gy) => [gx, gy * TILT];
   const UP = Math.sqrt(1 - TILT * TILT);   // how much model height shows on screen at this camera angle
-  const project = (car, x, y, z) => {
+  // model point -> world [gx, gy, height in px]
+  const world = (car, x, y, z) => {
     // body roll: lean around the car's long axis
     const cr = Math.cos(car.roll), sr = Math.sin(car.roll);
     const z2 = z * cr - y * sr, y2 = z * sr + y * cr;
     const c = Math.cos(car.heading), s = Math.sin(car.heading);
-    const gx = car.x + (x * c - z2 * s) * SCALE;
-    const gy = car.y + (x * s + z2 * c) * SCALE;
-    const [sx, sy] = toScreen(gx, gy);
-    return [sx, sy - y2 * SCALE * UP];
+    return [car.x + (x * c - z2 * s) * SCALE, car.y + (x * s + z2 * c) * SCALE, y2 * SCALE];
+  };
+  const toScreen3 = ([gx, gy, h]) => [gx, gy * TILT - h * UP];
+  const project = (car, x, y, z) => toScreen3(world(car, x, y, z));
+
+  // ---- hidden lines: which way the camera is, and whether a face points toward it ----
+  const TO_CAMERA = [0, UP, TILT];                       // camera sits "below" the screen and above the ground
+  const nearness = p => p[1] * UP + p[2] * TILT;         // bigger = closer to the camera
+  const centerOf = (Wd, idx) => {
+    const c = [0, 0, 0];
+    for (const i of idx) for (let k = 0; k < 3; k++) c[k] += Wd[i][k] / idx.length;
+    return c;
+  };
+  const facesCamera = (Wd, face, partCenter) => {
+    const [a, b2, c] = face.map(i => Wd[i]);
+    const u = [b2[0] - a[0], b2[1] - a[1], b2[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const fc = centerOf(Wd, face);
+    // make the normal point out of the part, then check it points at the camera
+    if (n[0] * (fc[0] - partCenter[0]) + n[1] * (fc[1] - partCenter[1]) + n[2] * (fc[2] - partCenter[2]) < 0) n = n.map(x => -x);
+    return n[0] * TO_CAMERA[0] + n[1] * TO_CAMERA[1] + n[2] * TO_CAMERA[2] > 0;
+  };
+  const BODY_PTS = [...b, ...t], CABIN_PTS = [...r, ...w];
+  const drawFace = (S, face, alpha) => {
+    ctx.beginPath(); ctx.moveTo(...S[face[0]]);
+    for (let i = 1; i < face.length; i++) ctx.lineTo(...S[face[i]]);
+    ctx.closePath();
+    ctx.globalAlpha = 1; ctx.fill();          // solid paper-white fill covers whatever is behind
+    ctx.globalAlpha = alpha; ctx.stroke();
+  };
+  // painter's order: far wheels, lower body, near wheels, then cabin and wing (whichever is farther first)
+  const drawSolid = (Wd, S, alpha) => {
+    const bc = centerOf(Wd, BODY_PTS), cc = centerOf(Wd, CABIN_PTS);
+    const nearSide = facesCamera(Wd, BODY_LEFT, bc) ? 1 : -1;
+    const drawWheels = side => { for (const wh of wheels) if (wh.side === side) drawFace(S, wh.ring, alpha); };
+    drawWheels(-nearSide);
+    for (const f of BODY) if (facesCamera(Wd, f, bc)) drawFace(S, f, alpha);
+    drawWheels(nearSide);
+    const cabin = () => { for (const f of CABIN) if (facesCamera(Wd, f, cc)) drawFace(S, f, alpha); };
+    const wing = () => {
+      ctx.globalAlpha = alpha; ctx.beginPath();
+      for (let i = 0; i < 2; i++) { ctx.moveTo(...S[wp[i]]); ctx.lineTo(...S[wb[i]]); }
+      ctx.stroke();
+      drawFace(S, WING, alpha);
+    };
+    if (nearness(centerOf(Wd, WING)) < nearness(cc)) { wing(); cabin(); } else { cabin(); wing(); }
   };
 
   // ---- cars ----
@@ -80,7 +133,7 @@
     const speed = 230 + Math.random() * 70;
     cars.push({ x, y, heading: dir, vx: Math.cos(dir) * speed, vy: Math.sin(dir) * speed, speed,
                 yaw: 0, roll: 0, steer: 0, side: Math.random() < .5 ? 1 : -1, timer: .5 + Math.random() * .5,
-                age: 0, following: false, entered: false, wheels: null });
+                age: 0, following: false, entered: false, wheels: null, solid: Math.random() < SOLID_CHANCE });
   };
   let nextSpawn = 1.5;
 
@@ -194,10 +247,13 @@
       ctx.beginPath(); ctx.arc(p.x, p.y, 4 + p.age * 22, 0, Math.PI * 2); ctx.fill();
     }
     // cars
-    ctx.strokeStyle = green; ctx.lineWidth = 1; ctx.lineJoin = 'round';
+    ctx.strokeStyle = green; ctx.fillStyle = '#fff'; ctx.lineWidth = 1; ctx.lineJoin = 'round';
     for (const c of cars) {
-      ctx.globalAlpha = c.following ? 1 : .6;
-      const S = P.map(([x, y, z]) => project(c, x, y, z));
+      const alpha = c.following ? 1 : .6;
+      const Wd = P.map(([x, y, z]) => world(c, x, y, z));
+      const S = Wd.map(toScreen3);
+      if (c.solid) { drawSolid(Wd, S, alpha); continue; }
+      ctx.globalAlpha = alpha;
       ctx.beginPath();
       for (const [a, b] of E) { ctx.moveTo(...S[a]); ctx.lineTo(...S[b]); }
       ctx.stroke();
