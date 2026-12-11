@@ -10,8 +10,19 @@
 (() => {
   const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;   // no riders then (the settings bike viewer still works)
 
-  const TILT = 0.6;                       // camera angle, same as the cars
-  const UP = Math.sqrt(1 - TILT * TILT);  // how much height shows on screen
+  // camera angle: how much the ground is squashed on screen (lower = more from the side, higher = more from above).
+  // Drag up/down on any empty part of the page to tilt it (TILT_MIN..TILT_MAX), sideways (or Q/E) to turn it all the way round.
+  // The page's text (.world) tilts and turns with it, lying on the ground.
+  const TILT_BASE = 0.6, TILT_MIN = .35, TILT_MAX = .9;
+  let TILT = TILT_BASE;
+  // camera turn (sideways drag), radians, around the middle of the screen
+  const TURN_SPEED = 1.4;                // radians/s when turning with Q/E
+  let YAW = 0;
+  // camera position: how far it has moved over the ground from the start (WASD / arrow keys)
+  let CAMX = 0, CAMY = 0;
+  const PAN_SPEED = 520;                 // px/s over the ground; hold Shift for double
+  const GRID = 90;                       // ground grid spacing in px, for orientation
+  let UP = Math.sqrt(1 - TILT * TILT);   // how much height shows on screen
   const RIDE_SCALE = 1;                   // size of the whole ride (riders, jumps, speeds); 1 = original, independent of the page's --ui-scale
   const SCALE = 15;                       // pixels per model unit (a rider is ~3.4 units tall)
   const MAX_BIKES = 4;
@@ -283,7 +294,25 @@
     const c = Math.cos(b.heading), s = Math.sin(b.heading);
     return [b.x + (x * c - z * s) * SCALE, b.y + (x * s + z * c) * SCALE, y * SCALE + b.air];
   };
-  const toScreen = ([gx, gy, h]) => [gx, gy * TILT - h * UP];
+  // the ground is pinned at the middle of the screen, so tilting squashes/stretches around the center
+  const GC = () => H / 2 / TILT_BASE;                         // ground y that sits at mid-screen
+  const toScreen = ([gx, gy, h]) => {
+    const dx = gx - W / 2 - CAMX, dy = gy - GC() - CAMY, c = Math.cos(YAW), s = Math.sin(YAW);
+    return [W / 2 + dx * c - dy * s, H / 2 + (dx * s + dy * c) * TILT - h * UP];
+  };
+  // screen point -> ground point (undoing the tilt and turn)
+  const toGround = (sx, sy) => {
+    const rx = sx - W / 2, ry = (sy - H / 2) / TILT, c = Math.cos(YAW), s = Math.sin(YAW);
+    return [W / 2 + CAMX + rx * c + ry * s, GC() + CAMY - rx * s + ry * c];
+  };
+  const groundY = sy => toGround(W / 2, sy)[1];
+  // the page's text lies on the ground too: its layer gets the same tilt and turn as the riders' camera
+  // (identity at the default angle). Squash back to flat, turn, squash to the current tilt.
+  const world = document.querySelector('.world');
+  const applyCamera = () => {
+    if (world) world.style.transform = (TILT === TILT_BASE && !YAW && !CAMX && !CAMY) ? ''
+      : `scaleY(${TILT}) rotate(${YAW}rad) translate(${-CAMX}px, ${-CAMY}px) scaleY(${1 / TILT_BASE})`;
+  };
 
   // ---- tricks ----
   const TRICKS = {        // dur: seconds; air: peak height in px (0 = stays on the ground)
@@ -433,10 +462,14 @@
   // the text blocks, as rectangles on the ground (screen y unsquashed), refreshed now and then
   let textRects = [], textCheck = 0;
   const readText = () => {
+    // where the text sits on the ground: read its flat layout (camera transform off for a moment)
+    const saved = world ? world.style.transform : '';
+    if (world) world.style.transform = '';
     textRects = [...document.querySelectorAll('.zone p, .links')].map(el => {
       const r = el.getBoundingClientRect();
-      return [r.left / K, r.top / K / TILT, r.right / K, r.bottom / K / TILT];
+      return [r.left / K, r.top / K / TILT_BASE, r.right / K, r.bottom / K / TILT_BASE];
     });
+    if (world) world.style.transform = saved;
   };
   // distance along the rider's line where it enters and leaves a rectangle (or null if it misses it)
   const crossing = (b, [x0, y0, x1, y1]) => {
@@ -507,12 +540,11 @@
   const jumps = [];   // dirt jumps: lip position, heading, gap to the landing, age, life
   const berms = [];   // berm S-curves: path points with which side the wall is on
   const spawn = () => {
-    // riders drop in from the top, or from the upper part of the sides, always heading downhill
-    const gH = H / TILT, r = Math.random(), m = 70;
-    let x, y, dir;
-    if (r < .6)       { x = W * (.1 + Math.random() * .8); y = -m;                         dir = DOWN + (Math.random() - .5) * .9; }
-    else if (r < .8)  { x = -m;                            y = gH * Math.random() * .5;    dir = DOWN - .6 - Math.random() * .4; }
-    else              { x = W + m;                         y = gH * Math.random() * .5;    dir = DOWN + .6 + Math.random() * .4; }
+    // riders drop in from the uphill side of what the camera sees (whichever way it's turned), heading downhill
+    const corners = [[0, 0], [W, 0], [0, H], [W, H]].map(([cx, cy]) => toGround(cx, cy));
+    const xs = corners.map(p => p[0]), minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...corners.map(p => p[1]));
+    const x = minX + (maxX - minX) * (.1 + Math.random() * .8), y = minY - 70;
+    const dir = DOWN + (Math.random() - .5) * .9;
     const type = Math.random() < .5 ? 'bmx' : 'dh';
     bikes.push({ type, x, y, heading: dir, speed: type === 'dh' ? 120 : 100, line: (Math.random() - .5) * .6,
                  carve: .5 + Math.random() * .5,
@@ -523,16 +555,93 @@
   let nextSpawn = 1.2;
 
   let mouse = null;
+
+  // ---- tilting the camera: drag up/down on any empty part of the page ----
+  const NOT_EMPTY = 'a, button, input, label, .hint, .pop, .settings, .settings-btn, .settings-backdrop, .corner';
+  let tiltDrag = null, tiltDragged = false;
+  // where the drag wants the camera; the real camera glides toward it every frame (smooth, not twitchy)
+  const cam = { tilt: TILT_BASE, yaw: 0, x: 0, y: 0 };
+  const keys = new Set();
+  const setCursor = c => { document.body.style.cursor = c; };   // '' = the page's default (open hand on empty space)
+  const stepCamera = dt => {
+    const k = REDUCED ? 1 : Math.min(1, dt * 12);
+    // WASD / arrows: move the camera over the ground, relative to how it's turned
+    let mx = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+    let my = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
+    // Q/E: turn the camera
+    const turnKey = (keys.has('e') ? 1 : 0) - (keys.has('q') ? 1 : 0);
+    if (turnKey) { cam.yaw += turnKey * TURN_SPEED * dt; showReset(true); }
+    if (mx || my) {
+      const n = Math.hypot(mx, my), sp = PAN_SPEED * (keys.has('shift') ? 2 : 1) * dt / n, c = Math.cos(YAW), si = Math.sin(YAW);
+      mx *= sp; my *= sp / TILT * TILT_BASE;            // screen-relative: up/down covers more ground when looking from the side
+      cam.x += mx * c + my * si; cam.y += -mx * si + my * c;
+      showReset(true);
+    }
+    if (Math.abs(cam.tilt - TILT) < 1e-4 && Math.abs(cam.yaw - YAW) < 1e-4 && Math.abs(cam.x - CAMX) < .05 && Math.abs(cam.y - CAMY) < .05) {
+      // settled: let the browser repaint the text crisp at its final angle
+      if (world && world.style.willChange) world.style.willChange = '';
+      return;
+    }
+    if (world) world.style.willChange = 'transform';   // moving: smooth, possibly a bit soft until it settles
+    TILT += (cam.tilt - TILT) * k; YAW += (cam.yaw - YAW) * k;
+    CAMX += (cam.x - CAMX) * Math.min(1, k * .8); CAMY += (cam.y - CAMY) * Math.min(1, k * .8);
+    if (Math.abs(cam.tilt - TILT) < 1e-4) TILT = cam.tilt;
+    if (Math.abs(cam.yaw - YAW) < 1e-4) YAW = cam.yaw;
+    if (Math.abs(cam.x - CAMX) < .05) CAMX = cam.x;
+    if (Math.abs(cam.y - CAMY) < .05) CAMY = cam.y;
+    UP = Math.sqrt(1 - TILT * TILT);
+    applyCamera();
+  };
+  const showReset = on => { const b = document.querySelector('.view-reset'); if (b) b.hidden = !on; };
+  const resetView = () => {
+    YAW = Math.atan2(Math.sin(YAW), Math.cos(YAW));   // after spinning around: take the short way back
+    cam.tilt = TILT_BASE; cam.yaw = 0; cam.x = cam.y = 0; showReset(false); if (REDUCED) stepCamera(1);
+  };
+  const typing = e => e.target.closest('input, textarea') || !document.querySelector('.settings')?.hidden;   // settings open: keys belong to it
+  addEventListener('keydown', e => {
+    const k = e.key.toLowerCase();
+    if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) { keys.add(k); if (k.startsWith('arrow')) e.preventDefault(); }
+  });
+  addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+  addEventListener('blur', () => keys.clear());
+  // (the button sits further down the page than this script, so look it up when clicked)
+  addEventListener('click', e => { if (e.target.closest('.view-reset')) resetView(); });
+  addEventListener('dblclick', e => { if (!e.target.closest(NOT_EMPTY)) resetView(); });
+  addEventListener('pointerdown', e => {
+    tiltDragged = false;
+    if (e.button !== 0 || e.target.closest(NOT_EMPTY)) return;
+    tiltDrag = { x: e.clientX, y: e.clientY, from: cam.tilt, fromYaw: cam.yaw, moved: false };
+  });
+  addEventListener('pointermove', e => {
+    if (!tiltDrag) return;
+    const dx = e.clientX - tiltDrag.x, dy = e.clientY - tiltDrag.y;
+    if (!tiltDrag.moved && Math.hypot(dx, dy) < 4) return;    // small wobbles still count as a click
+    tiltDrag.moved = true;
+    cam.tilt = Math.max(TILT_MIN, Math.min(TILT_MAX, tiltDrag.from + dy * .0025));   // drag down: look more from above
+    cam.yaw = tiltDrag.fromYaw + dx * .004;   // drag sideways: turn (no limit)
+    showReset(true);
+    if (REDUCED) stepCamera(1);
+    setCursor('grabbing');
+  });
+  const endTilt = () => {
+    if (!tiltDrag) return;
+    tiltDragged = tiltDrag.moved; tiltDrag = null;
+    setCursor('');
+  };
+  addEventListener('pointerup', endTilt);
+  addEventListener('pointercancel', endTilt);
   const bikeAt = (sx, sy) => bikes.find(b => {
     const [cx, cy] = toScreen([b.x, b.y, 1.6 * SCALE + b.air]);
     return Math.hypot(sx - cx, sy - cy) < 40;
   });
   addEventListener('mousemove', e => {
-    mouse = [e.clientX / K, e.clientY / K / TILT];
-    document.documentElement.style.cursor = bikeAt(e.clientX / K, e.clientY / K) ? 'pointer' : '';
+    mouse = toGround(e.clientX / K, e.clientY / K);
+    if (!(tiltDrag && tiltDrag.moved)) setCursor(bikeAt(e.clientX / K, e.clientY / K) ? 'pointer' : '');
   });
   addEventListener('click', e => {
     if (e.target.closest('a, .pop')) return;
+    if (tiltDragged) { tiltDragged = false; return; }   // that was a camera drag, not a click
     const b = bikeAt(e.clientX / K, e.clientY / K);
     if (b) { b.following = !b.following; b.age = 0; }
   });
@@ -540,6 +649,7 @@
   let last = performance.now();
   const frame = now => {
     const dt = Math.min((now - last) / 1000, .05); last = now;
+    stepCamera(dt);
     if ((textCheck -= dt) <= 0) { readText(); textCheck = .5; }
     nextSpawn -= dt;
     if (nextSpawn <= 0 && bikes.length < MAX_BIKES) { spawn(); nextSpawn = SPAWN_MIN + Math.random() * (SPAWN_MAX - SPAWN_MIN); }
@@ -613,7 +723,7 @@
       const [sx, sy] = toScreen([b.x, b.y, 0]);
       const inside = sx > -60 && sx < W + 60 && sy > -80 && sy < H + 60;
       if (inside) b.entered = true;
-      b.gone = !b.following && ((b.entered && !inside && b.age > 3) || b.age > 30);
+      b.gone = !b.following && !inside && ((b.entered && b.age > 3) || b.age > 30);   // never while on camera
     }
     for (let i = bikes.length - 1; i >= 0; i--) if (bikes[i].gone) bikes.splice(i, 1);
     if (skids.length > 800) skids.splice(0, skids.length - 800);
@@ -625,6 +735,17 @@
 
     ctx.clearRect(0, 0, W, H);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // ground grid: faint lines on the ground that tilt, turn and slide with the camera, for orientation
+    {
+      const corners = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => toGround(x, y));
+      const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
+      const x0 = Math.floor(Math.min(...xs) / GRID) * GRID, x1 = Math.max(...xs), y0 = Math.floor(Math.min(...ys) / GRID) * GRID, y1 = Math.max(...ys);
+      ctx.globalAlpha = .06; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = x0; x <= x1; x += GRID) { ctx.moveTo(...toScreen([x, y0, 0])); ctx.lineTo(...toScreen([x, y1, 0])); }
+      for (let y = y0; y <= y1; y += GRID) { ctx.moveTo(...toScreen([x0, y, 0])); ctx.lineTo(...toScreen([x1, y, 0])); }
+      ctx.stroke();
+    }
     // skid marks fade over 4s
     ctx.strokeStyle = '#000'; ctx.lineWidth = 1.2;
     for (let i = skids.length - 1; i >= 0; i--) {

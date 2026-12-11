@@ -4,7 +4,7 @@
 // "edit frame": a side view of the frame where each joint can be dragged, with a live 3D view next to it.
 // Edits are saved in this browser; "copy geometry" copies them as JSON.
 (() => {
-  const btn = document.querySelector('.settings-btn');
+  const btn = document.querySelector('.settings-btn:not(.view-reset)');
   const panel = document.querySelector('.settings');
   const backdrop = document.querySelector('.settings-backdrop');
   const viewer = panel.querySelector('.viewer');

@@ -10,8 +10,10 @@
 /* bigger by default on big screens: 125% from full HD, 150% from quad HD (riders keep their own size: RIDE_SCALE in bikes.js) */
 @media (min-width: 1600px) { :root { --ui-scale: 1.25; } }
 @media (min-width: 2200px) { :root { --ui-scale: 1.5; } }
-.zone, .links, .settings, .settings-btn { zoom: var(--ui-scale); }
-body { min-height: 100vh; margin: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+.zone, .links, .settings, .corner { zoom: var(--ui-scale); }
+html, body { overflow: hidden; }   /* one-screen page; also keeps the tilted text layer from adding scrollbars */
+.world { width: 100%; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; align-items: center; transform-origin: 50% 50vh; }
+body { cursor: grab; user-select: none; -webkit-user-select: none; min-height: 100vh; margin: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
 .links { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5em; }
 a, a:visited { color: var(--green); }
 .zone { padding: 5em; margin: -5em; }
@@ -40,7 +42,12 @@ a, a:visited { color: var(--green); }
 .pop-right .pop-body { border-radius: 10px 4px 10px 10px; }
 
 /* settings: pill button at the bottom-right, and a centered panel in the same style as the popups */
-.settings-btn { position: fixed; right: 16px; bottom: 16px; z-index: 12; padding: 4px 14px; border: 0; border-radius: 12px 12px 12px 4px; background: linear-gradient(90deg, #2E4A00, var(--green)); color: #fff; font: italic bold 13px Verdana, sans-serif; text-shadow: 1px 1px 0 rgba(0,0,0,.4); cursor: pointer; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
+/* bottom-right corner: reset view + settings */
+.corner { position: fixed; right: 16px; bottom: 16px; z-index: 12; display: flex; gap: 8px; }
+.corner [hidden] { display: none; }
+.view-reset { opacity: .85; }
+.settings-btn { padding: 4px 14px; border: 0; border-radius: 12px 12px 12px 4px; background: linear-gradient(90deg, #2E4A00, var(--green)); color: #fff; font: italic bold 13px Verdana, sans-serif; text-shadow: 1px 1px 0 rgba(0,0,0,.4); cursor: pointer; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
+.settings, .settings-backdrop { cursor: default; }
 .settings-backdrop { position: fixed; inset: 0; z-index: 10; background: rgba(255,255,255,.55); }
 .settings { position: fixed; z-index: 11; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100vw - 32px)); color: #1a1a1a; text-align: left; font: 13px Verdana, sans-serif; filter: drop-shadow(0 0 1px #6a6a6a) drop-shadow(0 0 6px rgba(111, 163, 0, .55)); }
 .settings[hidden], .settings-backdrop[hidden] { display: none; }
@@ -88,6 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 </head>
 <body>
+<div class="world">   <!-- the text lies on the riders' ground: tilts and turns with their camera -->
 <div class="zone"><p>hello im <span class="hint" tabindex="0">luiz<span class="pop pop-right" role="tooltip"><span class="pop-tab"><span class="pop-title">about me</span></span><span class="pop-frame">
       <span class="pop-body">later</span></span></span></span>, i can do <span class="hint" tabindex="0">whatever<span class="pop" role="tooltip"><span class="pop-tab"><span class="pop-title">literally WHATEVER you may want</span></span><span class="pop-frame">
       <span class="pop-body">later</span>
@@ -96,11 +104,15 @@ document.addEventListener('DOMContentLoaded', () => {
   <li><a target="_blank" href="https://x.com/daslemir">X</a></li>
   <li><a href="mailto:luizeduardokrolpereira@gmail.com">email</a></li>
 </ul>
+</div>
 <!-- drifting cars: off for now (code kept in cars.js, saved for an easter egg) -->
 <!-- <script src="cars.js"></script> -->
 <script src="bikes.js"></script>
 
-<button class="settings-btn" type="button">settings</button>
+<div class="corner">
+  <button class="settings-btn view-reset" type="button" hidden title="WASD or arrows: move (shift: faster) · Q/E or drag sideways: turn · drag up/down: tilt · double-click: reset">reset view</button>
+  <button class="settings-btn" type="button">settings</button>
+</div>
 <div class="settings-backdrop" hidden></div>
 <div class="settings" role="dialog" aria-label="settings" hidden>
   <span class="pop-tab"><span class="pop-title">settings</span></span>
