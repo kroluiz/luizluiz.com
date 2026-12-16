@@ -42,10 +42,21 @@ export function controls() {
   let previous = [], index = null, visible = false, zone = .12
   const hud = document.createElement('div')
   hud.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:9999;background:#081419ed;color:white;padding:12px;border-radius:6px;font:13px/1.55 monospace;white-space:pre;pointer-events:none'
+  const draw=instruments(hud)
+  let last=performance.now(), rate=0
+  const arrows=new Set()
+  const directions=['Numpad4','Numpad6','Numpad8','Numpad2']
+  window.addEventListener('keyup',e=>arrows.delete(e.code))
+  window.addEventListener('blur',()=>arrows.clear())
+  hud.style.transformOrigin='left bottom'
+  const resizeHud=()=>hud.style.transform='scale('+Math.min(1,innerHeight/530,innerWidth/800)+')'
+  resizeHud();window.addEventListener('resize',resizeHud)
   hud.hidden = true
   document.body.append(hud)
   window.addEventListener('keydown', e => {
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('input,textarea,dialog')) return
+    if(e.code==='KeyV') view.third=!view.third
+    if(directions.includes(e.code)) arrows.add(e.code)
     if (e.code === 'KeyH') hud.hidden = !(visible = !visible)
     if (visible && ['BracketLeft','BracketRight'].includes(e.code))
       zone = Math.min(.35, Math.max(.02, zone + (e.code === 'BracketRight' ? .01 : -.01)))
@@ -58,6 +69,19 @@ export function controls() {
     const input = sample(keys, pad, zone)
     const pressed = pad?.buttons.map(b => b.pressed) || []
     const edge = i => pressed[i] && !previous[i]
+    const now=performance.now(), dt=Math.min(.1,(now-last)/1000)
+    last=now
+    if(enabled && edge(8)) hud.hidden=!(visible=!visible)
+    if(enabled && edge(1)){
+      if(document.querySelector('#race[data-state="title"]'))location.search='?sandbox'
+      else if(document.querySelector('#lab'))location.href='./'
+    }
+    if(enabled && edge(11))view.third=!view.third
+    if(enabled && view.third){
+      const dir=(i,j)=>Number(!!pressed[i]||arrows.has(directions[j]))
+      orbit(dir(15,1)-dir(14,0),dir(12,2)-dir(13,3),dt)
+    }
+    rate+=((bike?.turnRate||0)-rate)*(1-Math.exp(-dt*16))
     if (enabled) {
       if (index !== null && pad?.index !== index) pause(true)
       else if (edge(9)) pause(false)
@@ -68,7 +92,7 @@ export function controls() {
     index = pad?.index ?? null
     if (visible) {
       const pct = x => String(Math.round((x || 0)*100)).padStart(4)
-      hud.textContent = [
+      draw(input,rate,[
         (pad ? 'GAMEPAD' : 'KEYBOARD') + '   [ ] deadzone '+pct(zone)+'%   H hide',
         'Steer '+pct(input.steer)+'   Forward '+pct(input.weight),
         'Lean  '+pct(input.lean)+'   Compress'+pct(input.compression),
@@ -76,8 +100,45 @@ export function controls() {
         'Load  F/R '+pct(bike?.frontLoad)+' / '+pct(bike?.rearLoad)+' %',
         'Skid  F/R '+pct(bike?.frontSkid)+' / '+pct(bike?.rearSkid)+' %',
         input.brake ? 'BRAKING' : input.sprint ? 'SPRINT' : input.pedal ? 'PEDAL' : 'COAST'
-      ].join('\n')
+      ].join('\n'))
     }
     return input
   }}
+}
+
+export const view = {third:false, azimuth:0, height:.32}
+export function orbit(x,y,dt) {
+  view.azimuth += x*dt*1.95
+  view.height = Math.max(.1,Math.min(1.28,view.height+y*dt))
+}
+export function turnRate(before,after,dt){
+  const delta=after-before
+  return Math.atan2(Math.sin(delta),Math.cos(delta))*180/Math.PI/dt
+}
+function instruments(hud){
+  const canvas=document.createElement('canvas')
+  canvas.width=600;canvas.height=222
+  canvas.style.cssText='position:static;display:block;width:300px;height:111px;background:transparent'
+  const readout=document.createElement('div')
+  hud.append(canvas,readout)
+  const c=canvas.getContext('2d')
+  c.scale(2,2)
+  return (input,rate,text)=>{
+    readout.textContent=text
+    c.clearRect(0,0,300,111)
+    c.textAlign='center'
+    function dial(x,label,h,v,color,value){
+      c.fillStyle=color;c.font='bold 11px monospace';c.fillText(label,x,11)
+      c.strokeStyle='#799398';c.beginPath();c.arc(x,54,34,0,Math.PI*2);c.stroke()
+      c.strokeStyle='#41595e';c.beginPath();c.moveTo(x-34,54);c.lineTo(x+34,54)
+      c.moveTo(x,20);c.lineTo(x,88);c.stroke()
+      const scale=33/Math.max(1,Math.hypot(h,v))
+      c.strokeStyle=color;c.beginPath();c.moveTo(x,54);c.lineTo(x+h*scale,54+v*scale);c.stroke()
+      c.beginPath();c.arc(x+h*scale,54+v*scale,4.5,0,Math.PI*2);c.fill()
+      c.fillText(value,x,104)
+    }
+    dial(48,'STEER',input.steer,-input.weight,'#8ee7ff',Math.round(input.steer*100)+'%')
+    dial(150,'LEAN',input.lean,input.compression,'#ffbf72',Math.round(input.lean*100)+'%')
+    dial(252,'TURN',rate/90,0,'#caff66',Math.round(rate/90*100)+'% '+Math.round(rate)+'°/s')
+  }
 }
