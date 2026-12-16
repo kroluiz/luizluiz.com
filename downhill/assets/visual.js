@@ -1,7 +1,7 @@
-import {view,controls} from './ride.js?v=park1'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=park1'
+import {view,controls} from './ride.js?v=parts2'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=parts2'
 
-export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer,physics}){
+export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer,physics,loadBike,rig,texture,Basic}){
   function lights(scene){
     for(const [x,y,z,p,color] of [[6,10,4,3.1,0xfff1ce],[-6,4,-5,1.7,0xd9edff],[1,-4,2,1,0xffdfcd]]){
       const l=new Light(color,p);l.position.set(x,y,z);scene.add(l)
@@ -25,63 +25,157 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     const m=mesh(parent,cube,color);m.position.set(x,y,z);m.scale.set(w,h,d);return m
   }
   const ink=0x182632, lime=0xc5f332, white=0xf7f3df, orange=0xff612e
-  function model(scene){
-    const root=new Group();scene.add(root)
-    const wheels=[]
-    for(const z of [-.73,.55]){
-      const wheel=new Group();root.add(wheel);wheel.position.set(0,.365,z)
-      const ring=[]
-      for(let i=0;i<40;i++)for(let j=0;j<8;j++){
-        const v=(k,l)=>{const a=k*Math.PI/20,b=l*Math.PI/4,r=.326+.039*Math.cos(b);return [.039*Math.sin(b),r*Math.sin(a),r*Math.cos(a)]}
-        quad(ring,v(i,j),v(i+1,j),v(i+1,j+1),v(i,j+1))
+  // Unit surfaces for the missing chassis, kit and joints.
+  function surface(rows,cols,point){
+    const p=[],uv=[]
+    for(let i=0;i<rows;i++)for(let j=0;j<cols;j++){
+      for(const [x,y] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]){
+        const u=(j+x)/cols,v=(i+y)/rows
+        p.push(...point(u*Math.PI*2,v));uv.push(u,v)
       }
-      mesh(wheel,ring,0x172028)
-      for(let i=0;i<10;i++)box(wheel,0x75808a,0,0,0,.008,.65,.007).rotation.x=i*Math.PI/10
-      wheels.push(wheel)
     }
-    const bars=[],up=new Vec(0,1,0)
+    const geo=new Geo()
+    geo.setAttribute('position',new Attr(new Float32Array(p),3))
+    geo.setAttribute('uv',new Attr(new Float32Array(uv),2))
+    geo.computeVertexNormals()
+    return geo
+  }
+  const sphere=surface(16,24,(a,t)=>[Math.sin(a)*Math.sin(t*Math.PI),-Math.cos(t*Math.PI),Math.cos(a)*Math.sin(t*Math.PI)])
+  const tube=surface(1,14,(a,t)=>[Math.sin(a)*.5,t-.5,Math.cos(a)*.5])
+  function piece(group,shape,color){
+    if(!mats.has(color))mats.set(color,new Mat({color,roughness:.65,side:2}))
+    const part=new Mesh(shape,mats.get(color))
+    part.castShadow=part.receiveShadow=true
+    group.add(part);return part
+  }
+  let inspect=false
+  function model(scene){
+    const root=new Group(),extras=new Group(),front=new Group()
+    scene.add(root);root.add(extras,front)
+    const stock=new Group(),replacement=new Group()
+    front.add(stock);extras.add(replacement)
+    let bike,wheel,spare,shirt,paint,failed=false
+    const movements=[]
+    const highlight=new Mat({color:0xff661c,roughness:.65,side:2})
+    const ready=loadBike?.().then(obj=>{
+      bike=obj;wheel=bike.getObjectByName('Wheel')
+      spare=wheel.clone();replacement.add(spare)
+      bike.traverse(m=>{
+        if(!m.isMesh)return
+        m.castShadow=m.receiveShadow=true
+        const mat=m.material,name=mat.name
+        mat.metalness=Math.min(.42,mat.metalness)
+        if(mat.map)mat.map.anisotropy=8
+        if(name==='Jersey')shirt=m
+        if(name==='Powder coat')paint=m
+        if(m.parent!==wheel)movements.push(...rig(m))
+      })
+      stock.add(bike)
+    }).catch(e=>{failed=true;console.warn('Bike unavailable',e)})
+    const drivetrain=[]
+    function disc(radius,x,y,z,thickness){
+      const m=piece(extras,tube,0x525b63)
+      m.rotation.z=Math.PI/2;m.scale.set(radius*2,thickness,radius*2)
+      m.position.set(x,y,z);drivetrain.push([m,m.material])
+      return m
+    }
+    const ring=disc(.08,.088,.385,.02,.013)
+    for(let i=0;i<6;i++)disc(.097-i*.011,.048+.005*i,.374,.55,.004)
+    disc(.029,.088,.232,.49,.016)
+    disc(.024,.088,.329,.592,.016)
+    const parts=[],up=new Vec(0,1,0)
     let index=0
-    function link(a,b,w,color,d=w){
-      const m=bars[index]??=box(root,color,0,0,0,1,1,1)
-      index++
-      const v=new Vec(...a),delta=new Vec(...b).sub(v)
-      m.position.copy(v).addScaledVector(delta,.5)
-      m.scale.set(w,delta.length()+w*.25,d);m.quaternion.setFromUnitVectors(up,delta.normalize())
+    function item(geo,color){
+      const m=parts[index]??=piece(extras,geo,color)
+      m.material=inspect?highlight:mats.get(color)
+      index++;return m
     }
-    const helmet=box(root,lime,0,0,0,.255,.24,.31)
-    const visor=box(root,ink,0,0,0,.27,.065,.21)
-    const saddle=box(root,ink,0,.855,.13,.15,.062,.28)
-    function update(b,r){
+    function oval(pos,w,h,d,color){
+      const m=item(sphere,color);m.position.set(...pos);m.scale.set(w,h,d)
+      return m
+    }
+    function link(a,b,w,color,d=w){
+      const m=item(tube,color),v=new Vec(...a),delta=new Vec(...b).sub(v)
+      m.position.copy(v).addScaledVector(delta,.5)
+      m.scale.set(w,delta.length()+w*.2,d);m.quaternion.setFromUnitVectors(up,delta.normalize())
+    }
+    const pivot=new Vec(0,.811,-.202),axis=new Vec(0,.875,.485).normalize()
+    function update(b,r,third=true){
       index=0
       root.position.set(b.x,b.y,-b.s);root.rotation.set(b.pitch,-b.bearing,-b.bank,'YXZ')
-      const drop=(b.shock||0)*.5+(b.travel||0)*.45
-      const crank=[0,.385-drop,.02],seat=[0,.82-drop,.13],head=[0,.91-drop,-.48]
-      saddle.position.y=.855-drop
-      for(const w of wheels)w.rotation.x=-b.spin
-      link(crank,seat,.063,orange);link(seat,head,.058,orange);link(head,crank,.083,orange)
-      link([-.39,.99-drop,-.54],[.39,.99-drop,-.54],.035,ink)
-      const x=(r.lean||0)*.23,y=1.02-drop-(r.compression||0)*.15,z=.12-(r.weight||0)*.21
-      const hips=[x,y,z],chest=[x*1.2,y+.405,z-.32]
-      link(hips,chest,.337,0x156487,.215)
-      link([x,y+.01,z+.08],[x*1.2,y+.37,z-.19],.21,ink,.078)
-      helmet.position.set(x*1.2,y+.57,z-.436);visor.position.copy(helmet.position);visor.position.z-=.151
+      extras.visible=third
+      const travel=b.travel||0,drop=(b.shock||0)*.45+travel*.5
+      const steer=-(b.steer||0)
+      front.quaternion.setFromAxisAngle(axis,steer)
+      front.position.copy(pivot).applyQuaternion(front.quaternion).negate().add(pivot)
+      front.position.y-=travel*.875
+      stock.position.set(0,1.404,.33)
+      if(bike){
+        wheel.rotation.x=spare.rotation.x=-b.spin
+        wheel.position.set(0,-1.03+travel*.875,-1.06+travel*.485)
+        spare.position.set(0,.374,.55)
+        spare.traverse(m=>{
+          if(!m.isMesh)return
+          m.userData.base??=m.material
+          m.material=inspect?highlight:m.userData.base
+        })
+        shirt.visible=!third
+        paint.visible=!third
+        for(const fn of movements)fn(b)
+      }
+      const crank=[0,.385-drop,.02],seat=[0,.82-drop,.13],head=[0,.81-travel*.875,-.202]
+      ring.position.y=crank[1]
+      for(const [part,mat] of drivetrain)part.material=inspect?highlight:mat
+      link([.088,crank[1]+.08,.02],[.088,.434,.55],.011,0x3b4144)
+      link([.088,.434,.55],[.088,.329,.592],.011,0x3b4144)
+      link([.088,.329,.592],[.088,.232,.49],.023,ink)
+      link([.088,.205,.49],[.088,crank[1]-.08,.02],.011,0x3b4144)
       for(const side of [-1,1]){
-        const rear=[side*.065,.365,.55]
-        link(rear,crank,.034,orange);link(rear,seat,.028,orange)
-        link([side*.065,.365,-.73],[side*.065,.99-drop,-.54],.045,ink)
+        const y=crank[1]+side*.16*Math.cos(b.crank),z=.02+side*.16*Math.sin(b.crank)
+        link([side*.08,y,z],[side*.175,y,z],.026,ink)
+      }
+      const x=(r.lean||0)*.23,y=1.015-drop-(r.compression||0)*.15,z=.12-(r.weight||0)*.21
+      const hips=[x,y,z],chest=[x*1.2,y+.405,z-.32]
+      link(crank,seat,.064,orange);link(seat,head,.063,orange)
+      link(head,[0,.63-drop,-.19],.085,orange);link([0,.63-drop,-.19],crank,.087,orange)
+      link(seat,[0,.89-drop,.15],.03,ink)
+      oval([0,.91-drop,.15],.076,.035,.145,ink)
+      link([0,.51-drop,.05],[0,.7-drop,-.12],.044,ink)
+      for(let j=0;j<8;j++)oval([0,.525-drop+j*.021,.04-j*.019],.036,.013,.036,0xe45926).rotation.x=-.74
+      oval(hips,.181,.15,.146,ink)
+      link(hips,chest,.337,0x154658,.23)
+      oval(chest,.218,.13,.136,0x154658)
+      link([x,y+.042,z+.09],[x*1.2,y+.37,z-.19],.219,ink,.078)
+      link([x,y+.1,z+.074],[x*1.2,y+.32,z-.105],.024,lime,.024)
+      const hx=x*1.2,hy=y+.59,hz=z-.435
+      link(chest,[hx,hy,hz],.14,ink)
+      oval([hx,hy,hz],.145,.149,.18,0xf0edda)
+      oval([hx,hy-.018,hz-.015],.15,.068,.185,ink)
+      oval([hx,hy-.016,hz-.149],.129,.055,.065,0x167789)
+      oval([hx,hy-.097,hz-.118],.134,.045,.119,ink)
+      oval([hx,hy+.082,hz-.155],.157,.018,.139,lime).rotation.x=.15
+      for(const side of [-1,1]){
+        const rear=[side*.065,.374,.55]
+        link(rear,crank,.036,orange);link(rear,seat,.03,orange)
         const pedal=[side*.124,.385-drop+side*.16*Math.cos(b.crank),.02+side*.16*Math.sin(b.crank)]
+        link(crank,pedal,.025,0x444a50)
         const knee=[x*.54+side*.153,y-.235,pedal[2]-.18]
-        link([x+side*.09,y,z],knee,.149,ink);link(knee,pedal,.103,ink)
-        link(pedal,[pedal[0],pedal[1],pedal[2]-.16],.09,white)
-        const elbow=[x+side*.355,y+.195,z-.335]
-        link([chest[0]+side*.155,chest[1],chest[2]],elbow,.115,0x156487)
-        link(elbow,[side*.35,.99-drop,-.54],.081,ink)
+        link([x+side*.09,y,z],knee,.149,ink);link(knee,pedal,.113,ink)
+        oval(knee,.078,.089,.08,0x27343e)
+        oval([pedal[0],pedal[1]+.025,pedal[2]-.018],.067,.057,.136,0x354454)
+        oval([pedal[0],pedal[1]-.009,pedal[2]-.018],.068,.023,.14,white)
+        const elbow=[x+side*.395,y+.18,z+.015]
+        const hand=new Vec(side*.414,.94,-.08).applyQuaternion(front.quaternion).add(front.position).toArray()
+        link([chest[0]+side*.155,chest[1],chest[2]],elbow,.124,0x154658)
+        oval(elbow,.065,.069,.07,ink)
+        link(elbow,hand,.094,ink)
+        oval([hx+side*.067,hy+.13,hz+.017],.021,.018,.075,ink)
       }
     }
-    return {root,update}
+    return {root,update,ready,get status(){return failed?'Bike asset failed':bike?'':'Loading bike…'}}
   }
   function follow(camera,b){
-    const a=b.bearing+view.azimuth, h=view.height, dist=4.25
+    const a=b.bearing+view.azimuth, h=view.height, dist=inspect?3.3:4.25
     camera.position.set(b.x-dist*Math.sin(a)*Math.cos(h),b.y+1+dist*Math.sin(h),-b.s+dist*Math.cos(a)*Math.cos(h))
     camera.lookAt(b.x+.65*Math.sin(b.bearing),b.y+.88,-b.s-.65*Math.cos(b.bearing))
     camera.updateMatrixWorld()
@@ -118,25 +212,17 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     resize();window.addEventListener('resize',resize)
     box(scene,0x69777a,0,-.1,0,700,.2,700)
     const road=0x465361
-    box(scene,road,0,-.045,-50,12,.1,125)
-    for(let i=-150;i<=150;i+=5){
-      box(scene,0x889693,i,.002,0,.025,.003,300)
-      box(scene,0x889693,0,.002,i,300,.003,.025)
+    box(scene,road,0,-.042,-50,12,.1,125)
+    for(let i=-90;i<=90;i+=5){
+      box(scene,0x889693,i,.005,0,.025,.003,240)
+      box(scene,0x889693,0,.005,i,180,.003,.025)
     }
     for(const k of [-1,1]){
-      box(scene,white,k*5.65,.008,-50,.065,.006,125)
-      for(let i=0;i<111;i+=5)box(scene,i%10?white:lime,k*5.4,.01,-i,.38,.006,.11)
+      box(scene,white,k*5.65,.012,-50,.065,.006,125)
+      for(let i=0;i<111;i+=5)box(scene,i%10?white:lime,k*5.4,.013,-i,.38,.006,.11)
       for(let i=-100;i<175;i+=6){
         box(scene,ink,k*86,1.25,-i,.4,2.5,5.95)
         box(scene,orange,k*86,2.5,-i,.44,.1,6)
-        box(scene,0x64808c,k*130,0,-i,44,15+12*Math.sin(i*.3),20).rotation.z=.7
-      }
-    }
-    for(const s of [-110,110]){
-      for(let i=-180;i<180;i+=13){
-        const peak=30+17*Math.cos(i*.085)+9*Math.sin(i*.61)
-        box(scene,0x809fad,i,0,-s*2-50,peak,peak,40).rotation.z=.74
-        box(scene,0x567778,i,0,-s*1.64-40,peak*.58,peak*.5,22).rotation.z=.67
       }
     }
     for(const start of [...bumps,...ramps]){
@@ -144,7 +230,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       const faces=[],edges=[]
       for(let j=0;j<(ramp?1:32);j++){
         const a=ramp?start:start-h+2*h*j/32,b=ramp?start+h:a+2*h/32
-        const v=(x,s)=>[x,.007+terrain(x,s),-s]
+        const v=(x,s)=>[x,.009+terrain(x,s),-s]
         for(const [x,y] of [[-5,-4],[-4,4],[4,5]])quad(x===-4?faces:edges,v(x,a),v(y,a),v(y,b),v(x,b))
       }
       if(ramp){
@@ -155,20 +241,58 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       }
       mesh(scene,faces,ramp?0xb47e52:0x94a1a6);mesh(scene,edges,orange)
     }
-    const shade=[]
-    for(let i=0;i<40;i++){
-      const point=j=>[.355*Math.cos(j*Math.PI/20),0,1.03*Math.sin(j*Math.PI/20)]
-      shade.push(0,0,0,...point(i),...point(i+1))
+    const avatar=model(scene)
+    scene.add(camera)
+    const key=scene.children.find(c=>c.isDirectionalLight)
+    key.castShadow=true;scene.add(key.target)
+    key.shadow.mapSize.set(1536,1536)
+    Object.assign(key.shadow.camera,{left:-10,right:10,top:10,bottom:-10,near:.1,far:45})
+    key.shadow.camera.updateProjectionMatrix()
+    key.shadow.bias=-.00025;key.shadow.normalBias=.012
+    renderer.shadowMap.enabled=true
+    const sky=new Mesh(surface(52,100,(a,t)=>[Math.sin(a)*Math.sin(t*Math.PI),-Math.cos(t*Math.PI),Math.cos(a)*Math.sin(t*Math.PI)]),new Basic({side:2,depthWrite:false}))
+    sky.scale.setScalar(460);sky.visible=false;sky.renderOrder=-1
+    scene.add(sky)
+    texture('./assets/liguria.webp').then(map=>{
+      map.colorSpace='srgb';sky.material.map=map;sky.material.needsUpdate=true;sky.visible=true
+    }).catch(console.warn)
+    async function detail(m,name){
+      const [map,normal]=await Promise.all(['','-n'].map(ext=>texture('./assets/textures/'+name+ext+'.webp')))
+      map.colorSpace='srgb'
+      for(const tex of [map,normal]){
+        tex.wrapS=tex.wrapT=1000;tex.anisotropy=8;tex.needsUpdate=true
+      }
+      m.map=map;m.normalMap=normal;m.normalScale.set(.48,.48)
+      m.color.set(0xffffff);m.needsUpdate=true
     }
-    const avatar=model(scene),shadow=mesh(scene,shade,0x253340)
-    const cockpit=new Group()
-    camera.add(cockpit);scene.add(camera)
-    box(cockpit,ink,0,-.34,-.69,.76,.027,.035)
-    box(cockpit,orange,0,-.43,-.69,.062,.19,.057)
-    for(const k of [-1,1]){
-      box(cockpit,ink,.32*k,-.34,-.69,.15,.06,.058)
-      box(cockpit,lime,.275*k,-.34,-.69,.024,.061,.059)
+    const surfaces=new Map([[road,'strada'],[0x69777a,'concrete-aged'],[0xb47e52,'ramp'],[0x94a1a6,'concrete']])
+    for(const [color,name] of surfaces){
+      const mat=mats.get(color)
+      for(const obj of scene.children){
+        if(!obj.isMesh||obj.material!==mat)continue
+        const pos=obj.geometry.attributes.position,uv=[]
+        for(let i=0;i<pos.count;i++)uv.push((pos.getX(i)*obj.scale.x+obj.position.x)/3,(pos.getZ(i)*obj.scale.z+obj.position.z)/3)
+        obj.geometry.setAttribute('uv',new Attr(new Float32Array(uv),2))
+        obj.receiveShadow=true
+      }
+      detail(mat,name).catch(console.warn)
     }
+    const guide=document.createElement('aside')
+    guide.style.cssText='position:fixed;right:14px;top:16px;color:#eef4f4;background:#102435ec;border-radius:8px;padding:12px 16px;font:13px/1.55 system-ui;max-width:270px;cursor:default'
+    if(innerWidth<870){
+      guide.style.cssText+=';top:auto;bottom:12px;padding:8px 10px;font-size:11px;max-width:215px'
+      lab.style.maxWidth='90vw'
+    }
+    guide.innerHTML='<button style="cursor:pointer;color:#c5f332;font-weight:bold">PARTS GUIDE　·　P</button><div hidden><hr><b>Genova assets</b><br>Front wheel, fork, bars, levers and gloves. First person also uses the sleeves and partial frame.<br><br><b style="color:#ff995f">Orange highlights · stand-ins</b><br>Duplicated front wheel at the rear, frame, shock, cranks, drivetrain, helmet and rider body.<br><br><b>Still missing</b><br>A rigged rider, detailed rear assembly and animated chain.</div>'
+    document.body.append(guide)
+    const toggle=()=>{
+      inspect=!inspect;guide.lastChild.hidden=!inspect
+      if(inspect){view.third=true;view.azimuth=-1.18;view.height=.18}
+      else {view.azimuth=0;view.height=.32}
+      guide.firstChild.blur()
+    }
+    guide.firstChild.onclick=toggle
+    window.addEventListener('keydown',e=>{if(!e.repeat&&e.code==='KeyP')toggle()})
     const input=controls(), keys=new Set()
     let sim,paused=false,last=performance.now(),acc=0
     function reset(){sim=sandbox(physics);paused=false;acc=0}
@@ -188,18 +312,17 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       if(!paused)acc+=Math.min(.1,(now-last)/1000)
       last=now
       while(acc>=1/240){sim.step(command);acc-=1/240}
-      avatar.update(b,b.rider)
-      shadow.position.set(b.x,terrain(b.x,b.s)+.013,-b.s);shadow.rotation.set(b.air?0:b.pitch,-b.bearing,0,'YXZ')
+      b.steer=command.steer*.21;b.brake=command.brake
+      avatar.update(b,b.rider,view.third)
+      key.position.set(b.x+6,b.y+10,-b.s+4);key.target.position.set(b.x,b.y,-b.s)
       if(view.third)follow(camera,b)
       else{
-        camera.position.set(b.x+.42*Math.sin(b.bearing),b.y+1.54-(b.rider.compression||0)*.12,-b.s-.42*Math.cos(b.bearing))
-        camera.rotation.set(b.pitch*.55-.19,-b.bearing,-b.bank*.28,'YXZ')
+        const offset=new Vec(.13*(b.rider.lean||0),1.485-(b.rider.compression||0)*.065,.445-(b.rider.weight||0)*.048)
+        camera.position.copy(offset.applyQuaternion(avatar.root.quaternion)).add(avatar.root.position)
+        camera.rotation.set(b.pitch*.65-.335,-b.bearing,-b.bank*.37,'YXZ')
       }
-      avatar.root.visible=view.third
-      cockpit.visible=!view.third
-      cockpit.rotation.y=-command.steer*.19
-      cockpit.position.y=(b.travel||0)*.34
-      label.textContent=paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+(b.air?'AIR':Math.round(b.s)+' m')
+      sky.position.copy(camera.position)
+      label.textContent=avatar.status||(paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+(b.air?'AIR':Math.round(b.s)+' m'))
       renderer.render(scene,camera);requestAnimationFrame(frame)
     }
     requestAnimationFrame(frame)
