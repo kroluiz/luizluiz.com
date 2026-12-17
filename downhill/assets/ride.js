@@ -98,7 +98,7 @@ export function controls() {
         'Lean  '+pct(input.lean)+'   Compress'+pct(input.compression),
         'Brake F/R '+pct(input.front)+' / '+pct(input.rear)+' %',
         'Load  F/R '+pct(bike?.frontLoad)+' / '+pct(bike?.rearLoad)+' %',
-        'Skid  F/R '+pct(bike?.frontSkid)+' / '+pct(bike?.rearSkid)+' %',
+        (bike?.experimental?'Grip use  ':'Skid  F/R ')+pct(bike?.frontSkid)+' / '+pct(bike?.rearSkid)+' %',
         input.brake ? 'BRAKING' : input.sprint ? 'SPRINT' : input.pedal ? 'PEDAL' : 'COAST'
       ].join('\n'))
     }

@@ -1,5 +1,5 @@
-import {view,controls} from './ride.js?v=parts2'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=parts2'
+import {view,controls} from './ride.js?v=rapier1'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=rapier1'
 
 export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer,physics,loadBike,rig,texture,Basic}){
   function lights(scene){
@@ -108,12 +108,12 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       const steer=-(b.steer||0)
       front.quaternion.setFromAxisAngle(axis,steer)
       front.position.copy(pivot).applyQuaternion(front.quaternion).negate().add(pivot)
-      front.position.y-=travel*.875
+      if(!b.experimental)front.position.y-=travel*.875
       stock.position.set(0,1.404,.33)
       if(bike){
-        wheel.rotation.x=spare.rotation.x=-b.spin
+        wheel.rotation.x=-b.spin;spare.rotation.x=-(b.rearSpin??b.spin)
         wheel.position.set(0,-1.03+travel*.875,-1.06+travel*.485)
-        spare.position.set(0,.374,.55)
+        spare.position.set(0,.374+(b.experimental?b.shock:0),.55)
         spare.traverse(m=>{
           if(!m.isMesh)return
           m.userData.base??=m.material
@@ -155,7 +155,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       oval([hx,hy-.097,hz-.118],.134,.045,.119,ink)
       oval([hx,hy+.082,hz-.155],.157,.018,.139,lime).rotation.x=.15
       for(const side of [-1,1]){
-        const rear=[side*.065,.374,.55]
+        const rear=[side*.065,.374+(b.experimental?b.shock:0),.55]
         link(rear,crank,.036,orange);link(rear,seat,.03,orange)
         const pedal=[side*.124,.385-drop+side*.16*Math.cos(b.crank),.02+side*.16*Math.sin(b.crank)]
         link(crank,pedal,.025,0x444a50)
@@ -196,12 +196,36 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     renderer.autoClear=false;renderer.setRenderTarget(null);renderer.clearDepth()
     renderer.render(overlay,camera);renderer.autoClear=auto
   }
-  function park(){
+  async function park(){
     document.body.innerHTML=`<canvas></canvas><div id="lab"><a href="./">← GENOVA (B)</a>　<b>TEST PARK</b>　<span></span><br><small>V / R3　Camera　 ·　 D-pad　Orbit　 ·　 H / Select　Data　 ·　 R / Y　Reset</small></div>`
     const lab=document.querySelector('#lab'),label=lab.querySelector('span')
     lab.style.cssText='position:fixed;top:16px;left:16px;background:#102435ed;color:white;font: bold 14px/1.7 monospace;padding:12px 17px;border-radius:8px'
     if(innerHeight<500)lab.querySelector('small').style.display='none'
     lab.querySelector('a').style.color='#c5f332'
+    const params=new URLSearchParams(location.search)
+    const test=params.has('experimental'),flat=test&&params.has('flat')
+    const modes=document.createElement('nav')
+    modes.style.cssText='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'
+    for(const [name,url,active] of [
+      ['Classic','?sandbox',!test],['Experimental','?sandbox&experimental',test&&!flat],
+      ['Flat · 36 km/h','?sandbox&experimental&flat',flat]]){
+      const a=document.createElement('a')
+      a.href=url;a.textContent=name
+      a.style.cssText='font:700 12px system-ui;padding:6px 10px;border-radius:5px;text-decoration:none;background:'+(active?'#c5f332;color:#102435':'#395362;color:white')
+      if(active)a.setAttribute('aria-current','page')
+      modes.append(a)
+    }
+    lab.append(modes)
+    let engine
+    if(test){
+      label.textContent='Loading Rapier…'
+      try{engine=await import('./experimental.js?v=rapier1')}
+      catch(error){label.textContent='Rapier unavailable · try Classic';console.error(error);return}
+    }
+    const surfaceHeight=test?engine.terrain:terrain
+    const tires=document.createElement('div')
+    tires.style.cssText='position:fixed;right:14px;bottom:12px;background:#102435ee;color:white;padding:12px 15px;border-radius:8px;font:bold 12px/1.65 monospace;white-space:pre;pointer-events:none'
+    if(test)document.body.append(tires)
     const scene=new Scene(),camera=new Camera(64,1,.035,550)
     const renderer=new Renderer({canvas:document.querySelector('canvas'),antialias:true})
     renderer.setClearColor(0xaad6ea);lights(scene)
@@ -228,9 +252,9 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     for(const start of [...bumps,...ramps]){
       const ramp=ramps.includes(start),h=ramp?(start===42?1:1.65):.95
       const faces=[],edges=[]
-      for(let j=0;j<(ramp?1:32);j++){
-        const a=ramp?start:start-h+2*h*j/32,b=ramp?start+h:a+2*h/32
-        const v=(x,s)=>[x,.009+terrain(x,s),-s]
+      for(let j=0;j<(ramp&&!test?1:32);j++){
+        const a=ramp&&!test?start:start-h+2*h*j/32,b=ramp&&!test?start+h:start-h+2*h*(j+1)/32
+        const v=(x,s)=>[x,.009+surfaceHeight(x,s),-s]
         for(const [x,y] of [[-5,-4],[-4,4],[4,5]])quad(x===-4?faces:edges,v(x,a),v(y,a),v(y,b),v(x,b))
       }
       if(ramp){
@@ -295,7 +319,11 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     window.addEventListener('keydown',e=>{if(!e.repeat&&e.code==='KeyP')toggle()})
     const input=controls(), keys=new Set()
     let sim,paused=false,last=performance.now(),acc=0
-    function reset(){sim=sandbox(physics);paused=false;acc=0}
+    function reset(){
+      sim?.dispose?.()
+      sim=test?engine.experimental(physics,flat?10:0,flat?18:0):sandbox(physics)
+      paused=flat;acc=0
+    }
     function pause(lost){paused=lost||!paused;keys.clear()}
     reset();view.third=true
     window.addEventListener('keydown',e=>{
@@ -309,10 +337,20 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     function frame(now){
       const command=input.poll(keys,sim.bike,true,()=>{paused=false},pause,reset)
       const b=sim.bike
+      if(flat&&paused&&command.pedal&&document.hasFocus())paused=false
       if(!paused)acc+=Math.min(.1,(now-last)/1000)
       last=now
       while(acc>=1/240){sim.step(command);acc-=1/240}
-      b.steer=command.steer*.21;b.brake=command.brake
+      if(!test){b.steer=command.steer*.21;b.brake=command.brake}
+      else{
+        tires.hidden=inspect&&innerWidth<870
+        const row=name=>{
+          const force=Math.round(b[name+'N']||0),angle=(b[name+'SlipDeg']||0).toFixed(1)
+          const pct=Math.min(10,Math.round(force/100))
+          return name.toUpperCase()+' '+('█'.repeat(pct)+'·'.repeat(10-pct))+' '+String(force).padStart(4)+' N  '+angle.padStart(5)+'°  '+(b[name+'Status']||'—')
+        }
+        tires.textContent='RAPIER    NORMAL LOAD         SLIP   CONTACT\n'+row('front')+'\n'+' '+row('rear')+'\nPitch '+(b.pitch*180/Math.PI).toFixed(1)+'°   Travel F/R '+Math.round(1000*(b.frontStroke||0))+' / '+Math.round(1000*(b.rearStroke||0))+' mm'
+      }
       avatar.update(b,b.rider,view.third)
       key.position.set(b.x+6,b.y+10,-b.s+4);key.target.position.set(b.x,b.y,-b.s)
       if(view.third)follow(camera,b)
@@ -322,7 +360,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         camera.rotation.set(b.pitch*.65-.335,-b.bearing,-b.bank*.37,'YXZ')
       }
       sky.position.copy(camera.position)
-      label.textContent=avatar.status||(paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+(b.air?'AIR':Math.round(b.s)+' m'))
+      label.textContent=avatar.status||(b.crashed?'CRASH · R / Y':flat&&paused?'ROLLING START · Esc / Start':paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+(b.air?'AIR':Math.round(b.s)+' m'))
       renderer.render(scene,camera);requestAnimationFrame(frame)
     }
     requestAnimationFrame(frame)
