@@ -1,5 +1,11 @@
-import {view,controls} from './ride.js?v=handling2'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=handling2'
+import {view,controls} from './ride.js?v=grip3'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=grip3'
+
+// Local -Z points toward the front. A forward pedal stroke rises behind
+// the crank, moves toward the bars across the top, and pushes down in front.
+export function pedalPosition(crank,phase,side){
+  return [side*.126,crank[1]+side*.165*Math.sin(phase),crank[2]+side*.165*Math.cos(phase)]
+}
 
 export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer,physics,loadBike,rig,texture,Basic}){
   function lights(scene){
@@ -230,7 +236,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         segment(beam,rear,rocker,paintwork,.022,.032)
         link(rocker,[side*.036,.611-drop,.077],.036,carbon)
         for(const q of [pivot,rocker,rear])oval(q,.019,.025,.025,steel)
-        const pedal=[side*.126,crank[1]+side*.165*Math.cos(b.crank+Math.PI/2),crank[2]+side*.165*Math.sin(b.crank+Math.PI/2)]
+        const pedal=pedalPosition(crank,b.crank,side)
         link([side*.09,crank[1],crank[2]],[side*.09,pedal[1],pedal[2]],.029,black,.039)
         link([side*.08,pedal[1],pedal[2]],[side*.18,pedal[1],pedal[2]],.021,orange)
         const ankle=[pedal[0],pedal[1]+.082,pedal[2]+.06],hip=[x+side*.085,y,z]
@@ -279,27 +285,15 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     lab.style.cssText='position:fixed;top:16px;left:16px;background:#102435ed;color:white;font: bold 14px/1.7 monospace;padding:12px 17px;border-radius:8px'
     if(innerHeight<500)lab.querySelector('small').style.display='none'
     lab.querySelector('a').style.color='#c5f332'
-    const params=new URLSearchParams(location.search)
-    const test=params.has('experimental'),flat=test&&params.has('flat')
+    if(location.search!=='?sandbox')history.replaceState(null,'','?sandbox')
     const modes=document.createElement('nav')
     modes.style.cssText='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'
-    for(const [name,url,active] of [
-      ['Classic','?sandbox',!test],['Experimental','?sandbox&experimental',test&&!flat],
-      ['Flat · 36 km/h','?sandbox&experimental&flat',flat]]){
-      const a=document.createElement('a')
-      a.href=url;a.textContent=name
-      a.style.cssText='font:700 12px system-ui;padding:6px 10px;border-radius:5px;text-decoration:none;background:'+(active?'#c5f332;color:#102435':'#395362;color:white')
-      if(active)a.setAttribute('aria-current','page')
-      modes.append(a)
-    }
     lab.append(modes)
+    label.textContent='Loading Rapier…'
     let engine
-    if(test){
-      label.textContent='Loading Rapier…'
-      try{engine=await import('./experimental.js?v=handling2')}
-      catch(error){label.textContent='Rapier unavailable · try Classic';console.error(error);return}
-    }
-    const surfaceHeight=test?engine.terrain:terrain
+    try{engine=await import('./experimental.js?v=grip3')}
+    catch(error){console.error(error)}
+    let test=!!engine,flat=false
     const tires=document.createElement('div')
     tires.style.cssText='position:fixed;right:14px;bottom:12px;background:#102435ee;color:white;padding:12px 15px;border-radius:8px;font:bold 12px/1.65 monospace;white-space:pre;pointer-events:none'
     if(test)document.body.append(tires)
@@ -326,21 +320,26 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         box(scene,orange,k*86,2.5,-i,.44,.1,6)
       }
     }
+    const rampSets=[]
     for(const start of [...bumps,...ramps]){
       const ramp=ramps.includes(start),h=ramp?(start===42?1:1.65):.95
+      for(const curved of ramp&&engine?[true,false]:[false]){
+      const surfaceHeight=curved?engine.terrain:terrain
       const faces=[],edges=[]
-      for(let j=0;j<(ramp&&!test?1:32);j++){
-        const a=ramp&&!test?start:start-h+2*h*j/32,b=ramp&&!test?start+h:start-h+2*h*(j+1)/32
+      for(let j=0;j<(ramp&&!curved?1:32);j++){
+        const a=ramp&&!curved?start:start-h+2*h*j/32,b=ramp&&!curved?start+h:start-h+2*h*(j+1)/32
         const v=(x,s)=>[x,.009+surfaceHeight(x,s),-s]
         for(const [x,y] of [[-5,-4],[-4,4],[4,5]])quad(x===-4?faces:edges,v(x,a),v(y,a),v(y,b),v(x,b))
       }
-      if(ramp){
+      if(ramp&&!curved){
         const end=start+h
         quad(edges,[-4,0,-end],[4,0,-end],[4,h,-end],[-4,h,-end])
         box(scene,lime,0,h+.017,-end,8,.026,.065)
         for(const k of [-1,1])for(let j=0;j<3;j++)box(scene,lime,k*.53,.012,-start+2+j*1.2,.17,.004,1.5).rotation.y=k*.78
       }
-      mesh(scene,faces,ramp?0xb47e52:0x94a1a6);mesh(scene,edges,orange)
+      const panels=[mesh(scene,faces,ramp?0xb47e52:0x94a1a6),mesh(scene,edges,orange)]
+      if(ramp)rampSets.push({curved,panels})
+      }
     }
     const avatar=model(scene)
     scene.add(camera)
@@ -402,7 +401,26 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       paused=flat;acc=0
     }
     function pause(lost){paused=lost||!paused;keys.clear()}
-    reset();view.third=true
+    function choose(mode){
+      test=mode!=='classic';flat=mode==='flat'
+      for(const {curved,panels} of rampSets)for(const mesh of panels)mesh.visible=curved===test
+      for(const button of modes.children){
+        const active=button.value===mode
+        button.setAttribute('aria-pressed',String(active))
+        button.style.background=active?'#c5f332':'#395362'
+        button.style.color=active?'#102435':'white'
+      }
+      tires.hidden=!test;keys.clear();reset()
+    }
+    for(const [mode,name] of [['park','Park'],['flat','Flat · 36 km/h'],['classic','Classic']]){
+      const button=document.createElement('button')
+      button.value=mode;button.textContent=name
+      button.disabled=!engine&&mode!=='classic'
+      button.style.cssText='font:700 12px system-ui;padding:6px 10px;border-radius:5px;cursor:pointer'
+      button.onclick=()=>{button.blur();choose(mode)}
+      modes.append(button)
+    }
+    choose(engine?'park':'classic');view.third=true
     window.addEventListener('keydown',e=>{
       keys.add(e.code)
       if(e.repeat)return
@@ -423,10 +441,14 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         tires.hidden=inspect&&innerWidth<870
         const row=name=>{
           const force=Math.round(b[name+'N']||0),angle=(b[name+'SlipDeg']||0).toFixed(1)
-          const pct=Math.min(10,Math.round(force/100))
-          return name.toUpperCase()+' '+('█'.repeat(pct)+'·'.repeat(10-pct))+' '+String(force).padStart(4)+' N  '+angle.padStart(5)+'°  '+(b[name+'Status']||'—')
+          const contact=b[name+'Status']!=='AIR'
+          const used=Math.round(100*b[name+'Skid'])
+          const fill=contact?Math.round(used/10):0
+          const bar='█'.repeat(fill)+'·'.repeat(10-fill)
+          const percent=contact?String(used).padStart(3)+'%':'  — '
+          return name.toUpperCase().padEnd(5)+' '+String(force).padStart(4)+' N  '+bar+' '+percent+' '+angle.padStart(5)+'° '+b[name+'Status']
         }
-        tires.textContent='RAPIER    NORMAL LOAD         SLIP   CONTACT\n'+row('front')+'\n'+' '+row('rear')+'\nPitch '+(b.pitch*180/Math.PI).toFixed(1)+'°   Travel F/R '+Math.round(1000*(b.frontStroke||0))+' / '+Math.round(1000*(b.rearStroke||0))+' mm'
+        tires.textContent='TIRE    LOAD     GRIP USED         SLIP\n'+row('front')+'\n'+row('rear')+'\nPitch '+(b.pitch*180/Math.PI).toFixed(1)+'°   Travel F/R '+Math.round(1000*(b.frontStroke||0))+' / '+Math.round(1000*(b.rearStroke||0))+' mm'
       }
       avatar.update(b,b.rider,view.third)
       key.position.set(b.x+6,b.y+10,-b.s+4);key.target.position.set(b.x,b.y,-b.s)

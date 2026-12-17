@@ -1,5 +1,5 @@
-import {visuals} from './visual.js?v=handling2';import {view as rideView,turnRate as measuredTurn} from './ride.js?v=handling2';
-import {controls as rideControls,riderStep as rideStep} from './ride.js?v=handling2';
+import {visuals} from './visual.js?v=grip3';import {view as rideView,turnRate as measuredTurn} from './ride.js?v=grip3';
+import {controls as rideControls,riderStep as rideStep} from './ride.js?v=grip3';
 /*!
 Three.js
 The MIT License

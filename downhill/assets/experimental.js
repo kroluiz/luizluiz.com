@@ -1,6 +1,6 @@
 import R from './rapier/rapier.js'
-import {terrain as classic,ramps} from './park.js?v=handling2'
-import {turnRate} from './ride.js?v=handling2'
+import {terrain as classic,ramps} from './park.js?v=grip3'
+import {turnRate} from './ride.js?v=grip3'
 await R.init()
 export function terrain(x,s){
   for(const start of ramps){
@@ -11,8 +11,8 @@ export function terrain(x,s){
 }
 
 // SI units. Rapier X points down the lane, Z right, Y up.
-// The simulated body origin is the combined center of mass. The frame moves
-// relative to it as the rider moves. Balance assist holds roll, not pitch or yaw.
+// Use a frame-fixed reference. Rider mass changes tire force moment arms
+// without directly displacing the chassis, its contact probes or the camera.
 const dt=1/240, mass=92, fraction=75/mass, gravity=9.81, radius=.374
 const vec=(x=0,y=0,z=0)=>({x,y,z})
 const dot=(a,b)=>a.x*b.x+a.y*b.y+a.z*b.z
@@ -30,11 +30,10 @@ function frame(body){
 }
 function posture(body,f,rider){
   const pos=body.translation()
-  const offset=fraction*(rider.weight<0?.465:.30)*rider.weight
   const height=.92-.15*fraction*rider.compression
   // Rider remains partially upright above the crank as the frame pitches.
-  const shift=.47*f.sp-offset*f.cp
-  return vec(pos.x+shift*f.c,pos.y-height+.47*(1-f.cp)-offset*f.sp,pos.z+shift*f.s)
+  const shift=.47*f.sp
+  return vec(pos.x+shift*f.c,pos.y-height+.47*(1-f.cp),pos.z+shift*f.s)
 }
 // Roll a circular tire over the height field. At a lip the last contact can
 // be behind the axle. Its normal comes from the tire radius to the contact.
@@ -60,6 +59,11 @@ function patch(x,z,heading){
   const normal=unit(vec(x-point.x,top-point.y,z-point.z))
   const side=unit(cross(vec(c,0,s),normal))
   return {point,normal,side,forward:cross(normal,side),top}
+}
+
+function blend(value,low,high){
+  const t=clamp((value-low)/(high-low),0,1)
+  return t*t*(3-2*t)
 }
 
 export function experimental({av},speed=0,lane=0){
@@ -92,6 +96,8 @@ export function experimental({av},speed=0,lane=0){
     body.resetForces(true);body.resetTorques(true)
     body.addForce(vec(-.24*v.x*Math.abs(v.x),0,-.24*v.z*Math.abs(v.z)),true)
     const drive=.59*mass*chain.apply(Math.max(0,forward),+input.pedal,f.sp)*(input.sprint?1.24:1)
+    const offset=fraction*(rider.weight<0?.465:.30)*rider.weight
+    const massShift=vec(offset*f.cp*f.c,offset*f.sp,offset*f.cp*f.s)
     let lateral=0
     for(const [i,w] of wheels.entries()){
       const name=i?'rear':'front'
@@ -121,26 +127,37 @@ export function experimental({av},speed=0,lane=0){
       const limit=i?cap*(1-.24*(1-w.brake)*Math.min(1,Math.abs(slip)*14)):cap
       // When braking locks a wheel the contact still scrubs sideways.
       // Project friction along the skid instead of dropping all lateral grip.
-      const locked=i && w.brake>.5 && Math.abs(demand)>cap && Math.abs(stopped*radius-along)>.45
-      const scrub=locked?Math.hypot(stopped*radius-along,across):1
-      const longitudinal=locked?cap*(stopped*radius-along)/scrub:clamp(demand,-limit,limit)
+      const mismatch=stopped*radius-along
+      const scrub=Math.max(.001,Math.hypot(mismatch,across))
+      const lock=i?blend(w.brake,.32,.68)*blend(Math.abs(demand)/Math.max(1,cap),.9,1.25)
+        *blend(Math.abs(mismatch),.18,.8):0
+      const rolling=clamp(demand,-limit,limit)
+      const longitudinal=rolling+lock*(cap*mismatch/scrub-rolling)
       w.omega=stopped-dt*radius*longitudinal/inertia
       w.spin+=dt*w.omega
-      const remaining=Math.sqrt(Math.max(0,cap**2-longitudinal**2))*(i?1.09:1)
+      const lateralFactor=i?1.09:1
+      const remaining=Math.sqrt(Math.max(0,cap**2-rolling**2))*lateralFactor
       const stiffness=(i?15.5:6.8)*w.staticLoad*Math.pow(w.load/w.staticLoad,i?.95:1.03)
       const sideDemand=-stiffness*slip
       // Beyond peak slip, lateral force falls away progressively.
       const usage=Math.abs(sideDemand)/Math.max(1,remaining)
-      const side=locked?-cap*across/scrub:remaining*Math.tanh(sideDemand/Math.max(1,remaining))*(1-(i?.055:.38)*clamp((usage-1)/2,0,1))
+      const rollingSide=remaining*Math.tanh(sideDemand/Math.max(1,remaining))*(1-(i?.055:.38)*clamp((usage-1)/2,0,1))
+      const side=rollingSide+lock*(-cap*across/scrub-rollingSide)
       const roll=longitudinal-.011*w.load*Math.tanh(along)
       const force=vec()
       for(const k of ['x','y','z'])force[k]=p.normal[k]*w.load+p.forward[k]*roll+p.side[k]*side
       body.addForceAtPoint(force,p.point,true)
+      // (contact - shifted COM) × F = original torque - shift × F.
+      // This also transfers load under braking, but adds no force in flight.
+      body.addTorque(cross(force,massShift),true)
       lateral+=force.z*f.c-force.x*f.s
       b[name+'Load']=w.load/w.staticLoad
       b[name+'N']=w.load
       b[name+'SlipDeg']=slip*180/Math.PI
-      b[name+'Skid']=w.load?clamp(Math.hypot(demand/Math.max(1,cap),usage),0,1):0
+      // Actual combined traction against this load's friction ellipse.
+      // The force cap falls as the tire unloads, even at identical use.
+      b[name+'Capacity']=cap
+      b[name+'Skid']=cap>0?clamp(Math.hypot(longitudinal,side/lateralFactor)/cap,0,1):0
       b[name+'Status']=w.load<1?'AIR':Math.abs(demand)>cap&&Math.abs(along-w.omega*radius)>.45?'SKID':usage>1?'SLIDE':'GRIP'
       b[name+'Stroke']=stroke
     }
@@ -177,7 +194,7 @@ export function experimental({av},speed=0,lane=0){
   wheels.forEach((w,i)=>{
     const name=i?'rear':'front'
     b[name+'N']=w.staticLoad;b[name+'Load']=1;b[name+'Stroke']=w.staticLoad/8500
-    b[name+'Status']='GRIP'
+    b[name+'Status']='GRIP';b[name+'Skid']=0;b[name+'Capacity']=w.staticLoad*1.12
   })
   return {bike:b,step,dispose:()=>world.free()}
 }
