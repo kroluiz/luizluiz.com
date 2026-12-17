@@ -61,7 +61,7 @@ export function controls() {
     if (visible && ['BracketLeft','BracketRight'].includes(e.code))
       zone = Math.min(.35, Math.max(.02, zone + (e.code === 'BracketRight' ? .01 : -.01)))
   })
-  return {clear(){}, poll(keys, bike, enabled, menu, pause, reset) {
+  return {clear(){}, poll(keys, bike, enabled, menu, pause, reset, section) {
     let devices = []
     try { devices = navigator.getGamepads?.() || [] } catch { /* Keyboard-only browser context */ }
     const pads = Array.from(devices).filter(p => p?.connected && p.mapping === 'standard')
@@ -86,6 +86,7 @@ export function controls() {
       if (index !== null && pad?.index !== index) pause(true)
       else if (edge(9)) pause(false)
       else if (edge(3)) reset()
+      else if (section && (edge(4)||edge(5))) section(edge(5)?1:-1)
       else if (edge(0)) menu()
     }
     previous = pressed

@@ -1,6 +1,6 @@
 import R from './rapier/rapier.js'
-import {terrain as classic,ramps} from './park.js?v=grip3'
-import {turnRate} from './ride.js?v=grip3'
+import {terrain as classic,ramps} from './park.js?v=trail4'
+import {turnRate} from './ride.js?v=trail4'
 await R.init()
 export function terrain(x,s){
   for(const start of ramps){
@@ -41,22 +41,29 @@ const arc=Array.from({length:25},(_,i)=>{
   const a=(i-12)*Math.PI/32
   return {d:radius*Math.sin(a),h:radius*Math.cos(a)}
 })
-function patch(x,z,heading){
+function patch(x,z,heading,ground){
   const c=Math.cos(heading),s=Math.sin(heading)
   let top=-Infinity,point
   for(const {d,h} of arc){
-    const u=x+c*d,v=z+s*d,y=terrain(v,u)
+    const u=x+c*d,v=z+s*d,y=ground(v,u)
     if(y+h>top){top=y+h;point=vec(u,y,v)}
   }
   // Include the exact edge between arc samples. Otherwise the wheel repeatedly
   // loses and regains height as each discrete sample falls off the lip.
-  if(Math.abs(c)>.001)for(const start of ramps){
+  if(ground===terrain&&Math.abs(c)>.001)for(const start of ramps){
     const end=start+(start===42?1:1.65),d=(end-x)/c
     if(Math.abs(d)>=radius)continue
     const v=z+s*d,y=terrain(v,end),height=y+Math.sqrt(radius*radius-d*d)
     if(height>top){top=height;point=vec(end,y,v)}
   }
-  const normal=unit(vec(x-point.x,top-point.y,z-point.z))
+  // Resolve the bank across the tire as well as the rolling profile.
+  // Project the wheel direction onto that tangent plane for grip and scrub.
+  let normal=unit(vec(x-point.x,top-point.y,z-point.z))
+  if(ground!==terrain){
+    const d=.075
+    const bank=(ground(point.z+c*d,point.x-s*d)-ground(point.z-c*d,point.x+s*d))/(2*d)
+    normal=unit(vec(normal.x+s*bank*normal.y,normal.y,normal.z-c*bank*normal.y))
+  }
   const side=unit(cross(vec(c,0,s),normal))
   return {point,normal,side,forward:cross(normal,side),top}
 }
@@ -66,19 +73,20 @@ function blend(value,low,high){
   return t*t*(3-2*t)
 }
 
-export function experimental({av},speed=0,lane=0){
+export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
   const world=new R.World(vec(0,-gravity,0));world.timestep=dt
   const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setCanSleep(false)
-    .setTranslation(0,.92,lane).setLinvel(speed,0,0)
+    .setTranslation(start,.92+ground(lane,start),lane).setLinvel(speed,0,0)
     .setAdditionalMassProperties(mass,vec(),vec(13,32,52),identity))
+  body.recomputeMassPropertiesFromColliders()
   const rider={weight:0,lean:0,compression:0},velocity={...rider}
-  const b={experimental:true,x:lane,s:0,y:0,bearing:0,speed,pitch:0,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
+  const b={experimental:true,x:lane,s:start,y:ground(lane,start),bearing:0,speed,pitch:0,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
   const wheels=[.73,-.55].map((d,i)=>{
     const staticLoad=mass*gravity*(i?.73:.55)/1.28
     return {d,staticLoad,previous:0,load:staticLoad,omega:speed/radius,spin:0,brake:0}
   })
   const chain=av(240)
-  let bar=0,freeTime=0
+  let bar=0,freeTime=0,trim=0
   function step(input){
     if(b.crashed)return
     for(const k of Object.keys(rider)){
@@ -102,7 +110,7 @@ export function experimental({av},speed=0,lane=0){
     for(const [i,w] of wheels.entries()){
       const name=i?'rear':'front'
       const dist=w.d*f.cp-radius*f.sp
-      const p=patch(base.x+f.c*dist,base.z+f.s*dist,f.yaw+(i?0:b.steer))
+      const p=patch(base.x+f.c*dist,base.z+f.s*dist,f.yaw+(i?0:b.steer),ground)
       const compression=p.top-(base.y+w.d*f.sp+radius*f.cp)
       const rate=(compression-w.previous)/dt
       w.previous=compression
@@ -164,14 +172,16 @@ export function experimental({av},speed=0,lane=0){
     const omega0=body.angvel()
     const resist=(omega0.z*f.c-omega0.x*f.s)*Math.min(1,(b.frontN+b.rearN)/550)*170
     body.addTorque(vec(f.s*resist,0,-f.c*resist),true)
-    // Assisted pitch control. Ignore brief losses of contact over rough
-    // ground. A sustained flight settles toward level with rider trim.
-    freeTime=b.frontN+b.rearN<2?freeTime+dt:0
-    if(freeTime>.045){
+    // Preserve takeoff momentum, then gradually blend in a bounded rider
+    // correction. The stick trims pitch without snapping to a fixed angle.
+    const airborne=b.frontN+b.rearN<2
+    freeTime=airborne?freeTime+dt:0
+    trim+=(-.135*rider.weight-trim)*(1-Math.exp(-dt*5))
+    if(airborne){
       const rate=omega0.z*f.c-omega0.x*f.s
-      const target=-.31*rider.weight
-      const desired=clamp(3.1*(target-f.pitch),-1.05,1.05)
-      const assist=clamp((desired-rate)*10,-9,9)*52
+      const correction=blend(freeTime,.015,.22)
+      const desired=clamp(3.5*(trim-f.pitch),-1.18,1.18)
+      const assist=correction*52*4.8*Math.tanh((desired-rate)*1.6)
       body.addTorque(vec(-f.s*assist,0,f.c*assist),true)
     }
     world.step()
@@ -184,12 +194,13 @@ export function experimental({av},speed=0,lane=0){
     chain.advance(Math.max(0,forward)*dt,f.sp)
     b.s=pos.x;b.y=pos.y;b.x=pos.z;b.pitch=next.pitch
     b.bearing=next.yaw;b.turnRate=turnRate(f.yaw,next.yaw,dt)
-    b.speed=Math.hypot(vel.x,vel.z);b.air=!b.frontN&&!b.rearN
+    b.speed=Math.hypot(vel.x,vel.z);b.air=airborne
+    b.cameraAnchor={x:body.translation().z,s:body.translation().x,y:body.translation().y}
     b.spin=wheels[0].spin;b.rearSpin=wheels[1].spin;b.crank=chain.chain.crank
     b.travel=b.frontStroke-wheels[0].staticLoad/8500
     b.shock=b.rearStroke-wheels[1].staticLoad/8500
     b.bank+=(Math.atan2(lateral,mass*gravity)-b.bank)*dt*7
-    b.crashed=Math.abs(b.pitch)>1.23||b.y<terrain(b.x,b.s)-.55
+    b.crashed=Math.abs(b.pitch)>1.23||b.y<ground(b.x,b.s)-.55
   }
   wheels.forEach((w,i)=>{
     const name=i?'rear':'front'
