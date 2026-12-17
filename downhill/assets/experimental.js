@@ -1,6 +1,6 @@
 import R from './rapier/rapier.js'
-import {terrain as classic,ramps} from './park.js?v=flight7'
-import {turnRate} from './ride.js?v=flight7'
+import {terrain as classic,ramps} from './park.js?v=flight8'
+import {turnRate} from './ride.js?v=flight8'
 await R.init()
 export function terrain(x,s){
   for(const start of ramps){
@@ -24,9 +24,12 @@ function frame(body){
   const {x,y,z,w}=body.rotation()
   const yaw=Math.atan2(2*(x*z-w*y),1-2*(y*y+z*z))
   const pitch=Math.asin(clamp(2*(x*y+w*z),-1,1))
-  const h=yaw/2,p=pitch/2
   return {yaw,pitch,c:Math.cos(yaw),s:Math.sin(yaw),cp:Math.cos(pitch),sp:Math.sin(pitch),
-    rotation:{x:-Math.sin(h)*Math.sin(p),y:-Math.sin(h)*Math.cos(p),z:Math.cos(h)*Math.sin(p),w:Math.cos(h)*Math.cos(p)}}
+    rotation:facing(yaw,pitch)}
+}
+const facing=(yaw,pitch)=>{
+  const h=yaw/2,p=pitch/2
+  return {x:-Math.sin(h)*Math.sin(p),y:-Math.sin(h)*Math.cos(p),z:Math.cos(h)*Math.sin(p),w:Math.cos(h)*Math.cos(p)}
 }
 function posture(body,f,rider){
   const pos=body.translation()
@@ -112,25 +115,109 @@ function suspension(w,compression,kg){
   return {stroke:w.stroke,support:w.load>0?response+stop*(bottom-response):0}
 }
 
-export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
+// Balance of bike and rider about the line between the tires. The rider asks
+// for a lean, steers to hold it and shifts their body a little to help.
+// All angles are positive to the right.
+const height=.92, tipInertia=13+mass*height**2, wheelbase=1.28
+function balance(){
+  const T={wn:7,zeta:.92,tip:13,raise:1.1,hold:.8,grip:13,counter:.08,reach:.66,yawGain:.6,...globalThis.TUNE}
+  let load=0,push=0,takeoff=0
+  const s={lean:0,rate:0,target:0,steer:0}
+  s.steerFor=(input,v,turn,wall,dt)=>{
+    const speed=Math.max(1.6,v)
+    const tilt=Math.asin(clamp(wall,-.7,.7))
+    // Slowly rolling bikes cannot corner hard enough to hold a deep lean.
+    const most=Math.min(T.reach,Math.atan(speed*speed*.52/wheelbase/gravity*blend(v,.4,2.5)))
+    const ask=clamp(input.steer+.28*(input.lean||0),-1.15,1.15)
+    // A bank supports the bike, so the same stick leans deeper into it.
+    s.target=clamp(ask*most+(ask*tilt>0?Math.min(1,Math.abs(ask)*1.4)*tilt*.85:0),-1.15,1.15)
+    s.want=clamp(T.wn**2*(s.target-s.lean)-2*T.zeta*T.wn*s.rate,-16,16)
+    const side=gravity*Math.tan(clamp(s.lean,-1.05,1.05))-T.counter*s.want
+    const slip=.0825*(side/gravity-wall)
+    const bend=wheelbase*side/speed**2
+    const steer=clamp(bend+slip+T.yawGain*(side/speed-turn),-.62,.62)
+    const limit=.1+Math.min(.52,Math.abs(bend)+.1)
+    s.steer+=(clamp(steer,-limit,limit)-s.steer)*(1-Math.exp(-dt*22))
+    return s.steer
+  }
+  // Steering the tires back under the bike is what catches a lean. That works
+  // while they grip and fades once they slide, which is when a rider goes down.
+  s.ground=(up,side,v,traction,dt)=>{
+    const ease=1-Math.exp(-dt/.03)
+    load+=(up-load)*ease;push+=(side-push)*ease
+    takeoff=s.lean
+    const fall=(load*Math.sin(s.lean)-push*Math.cos(s.lean))*height/tipInertia
+    // At walking pace a rider stays up with small shuffles and dabs.
+    const slow=1-blend(v,1.5,5)
+    const hold=T.hold+7*traction+13*slow
+    const raising=s.want*s.lean<0
+    const most=(raising?T.raise+T.grip*traction:T.tip)+13*slow
+    s.rate+=dt*(clamp(s.want,-most,most)+fall-clamp(fall,-hold,hold))
+    s.lean+=dt*s.rate
+  }
+  s.flight=(input,dt)=>{
+    load=push=0
+    const aim=clamp(takeoff*.55+.5*(input.lean||0)+.12*input.steer,-.96,.96)
+    s.target=aim
+    s.rate+=dt*clamp(30*(aim-s.lean)-9.5*s.rate,-8,8)
+    s.lean+=dt*s.rate
+  }
+  return s
+}
+
+// After a fall the bike lies on its side and slides until friction stops it.
+function tumble(b,body,ground,side,v,spin){
+  let vx=v.x,vy=v.y,vz=v.z,x=b.x,s=b.s,y=b.y,lean=b.bank,roll=clamp(side*3+b.leanRate,-9,9)
+  const lift=()=>.2*Math.abs(Math.sin(lean))
+  return ()=>{
+    b.down+=dt
+    const was=ground(x,s),touching=y<=was+lift()+.07&&vy<1.5
+    if(touching){
+      const pace=Math.hypot(vx,vz),slow=Math.max(0,pace-dt*6.4)/(pace||1)
+      vx*=slow;vz*=slow;spin*=Math.exp(-dt*(pace<.4?12:2.2))
+    }
+    vy-=gravity*dt
+    s+=vx*dt;x+=vz*dt;y+=vy*dt
+    // Follow the ground down a slope. Sliding over a lip can still launch.
+    const now=ground(x,s)
+    if(touching||y<now+lift()){y=now+lift();vy=clamp((now-was)/dt,-12,3)}
+    if(ground.hit?.(x,s)){vx*=.2;vz*=.2}
+    roll+=dt*(60*(side*1.42-lean)-11*roll);lean+=dt*roll
+    const slope=(ground(x+.5*Math.sin(b.bearing),s+.5*Math.cos(b.bearing))-ground(x-.5*Math.sin(b.bearing),s-.5*Math.cos(b.bearing)))
+    b.pitch+=(clamp(slope,-.5,.5)-b.pitch)*(1-Math.exp(-dt*5))
+    b.bearing+=spin*dt;b.bank=lean;b.x=x;b.s=s;b.y=y
+    b.speed=Math.hypot(vx,vz);b.turnRate=spin*180/Math.PI;b.pitchRate=0;b.air=false;b.flightTime=0
+    b.cameraAnchor={x,s,y:y+.62}
+    for(const name of ['front','rear']){b[name+'N']=b[name+'Load']=b[name+'Skid']=0;b[name+'Status']='AIR'}
+  }
+}
+
+// real: lean comes from balance and falls are possible. Otherwise the bike
+// steers directly, stays upright and draws a matching lean.
+export function experimental({av,real=false,heading=0},speed=0,lane=0,ground=terrain,start=0){
   const world=new R.World(vec(0,-gravity,0));world.timestep=dt
   // Set off already lined up with the hill.
-  const hill=s=>Math.atan(ground.grade?.(s)||0),tilt=hill(start),st=Math.sin(tilt),ct=Math.cos(tilt)
+  const hill=s=>Math.atan(ground.grade?.(s)||0),tilt=hill(start),st=Math.sin(tilt),ct=Math.cos(tilt),ch=Math.cos(heading),sh=Math.sin(heading)
   const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setCanSleep(false)
-    .setTranslation(start-.395*st,.92-.47*(1-ct)+ground(lane,start),lane).setLinvel(speed*ct,speed*st,0)
-    .setRotation({x:0,y:0,z:Math.sin(tilt/2),w:Math.cos(tilt/2)})
+    .setTranslation(start-.395*st*ch,.92-.47*(1-ct)+ground(lane,start),lane-.395*st*sh).setLinvel(speed*ct*ch,speed*st,speed*ct*sh)
+    .setRotation(facing(heading,tilt))
     .setAdditionalMassProperties(mass,vec(),vec(13,32,52),identity))
   body.recomputeMassPropertiesFromColliders()
   const rider={weight:0,lean:0,compression:0},velocity={...rider}
-  const b={experimental:true,x:lane,s:start,y:ground(lane,start),bearing:0,speed,travel:0,shock:0,pitch:tilt,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
+  const b={experimental:true,real,leanRate:0,down:0,x:lane,s:start,y:ground(lane,start),bearing:heading,speed,travel:0,shock:0,pitch:tilt,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
   const wheels=[.73,-.55].map((d,i)=>{
     const staticLoad=mass*gravity*(i?.73:.55)/1.28
     return {d,staticLoad,previous:0,stroke:staticLoad/8500,velocity:0,load:staticLoad,omega:speed/radius,spin:0,brake:0}
   })
   const chain=av(240)
-  let takeoffBank=0,leanForce=0,bar=0,freeTime=0,controlled=false,contactTime=0,held=0,wall=0
+  let takeoffBank=0,leanForce=0,bar=0,freeTime=0,controlled=false,contactTime=0,held=0,wall=0,sliding=null,dropped=0
+  const poise=real?balance():null
+  function fall(cause,side,v){
+    b.crashed=true;b.cause=cause;b.facing=b.bearing
+    sliding=tumble(b,body,ground,side,v,clamp(b.turnRate/57.3,-3,3))
+  }
   function step(input){
-    if(b.crashed)return
+    if(b.crashed){sliding?.();return}
     for(const k of Object.keys(rider)){
       const freq=k==='compression'?19:12
       velocity[k]+=dt*(freq*freq*((input[k]||0)-rider[k])-2*freq*velocity[k])
@@ -144,6 +231,8 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     b.steer=(bar+.18*rider.lean)*(.045+.45/(1+(forward/5)**2))
     // A bank holds the bike through a tighter arc than flat ground does.
     b.steer*=1+1.5*clamp(wall*Math.sign(b.steer),0,.7)
+    if(real)b.steer=poise.steerFor(input,forward,-body.angvel().y,wall,dt)
+    const rough=real?ground.rough?.(b.x,b.s)||0:0
     b.brake=input.brake
     body.resetForces(true);body.resetTorques(true)
     body.addForce(vec(-.24*v.x*Math.abs(v.x),0,-.24*v.z*Math.abs(v.z)),true)
@@ -152,7 +241,7 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     const massShift=vec(offset*f.cp*f.c,offset*f.sp,offset*f.cp*f.s)
     let lateral=0,moment=vec()
     const touch=[]
-    let banked=0
+    let banked=0,up=0
     const com=body.translation()
     for(const [i,w] of wheels.entries()){
       const name=i?'rear':'front'
@@ -163,7 +252,7 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       const vel=body.velocityAtPoint(p.point)
       const along=dot(vel,p.forward),across=dot(vel,p.side)
       const slip=Math.atan2(across,Math.max(1.5,Math.abs(along)))
-      const cap=w.load*1.12*Math.min(1,Math.pow(w.load/(.84*w.staticLoad),i?.5:.75))
+      const cap=w.load*1.12*Math.min(1,Math.pow(w.load/(.84*w.staticLoad),i?.5:.75))*(1-.22*rough)
       w.brake+=((input[name]||0)-w.brake)*(1-Math.exp(-dt*32))
       // Implicit rolling constraint with finite wheel inertia and brake torque.
       const inertia=i?.185:.155
@@ -193,7 +282,7 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       const usage=Math.abs(sideDemand)/Math.max(1,remaining)
       const rollingSide=remaining*Math.tanh(sideDemand/Math.max(1,remaining))*(1-(i?.055:.38)*clamp((usage-1)/2,0,1))
       const side=rollingSide+lock*(-cap*across/scrub-rollingSide)
-      const roll=longitudinal-.011*w.load*Math.tanh(along)
+      const roll=longitudinal-(.011+.05*rough)*w.load*Math.tanh(along)
       const force=vec()
       for(const k of ['x','y','z'])force[k]=p.normal[k]*support+p.forward[k]*roll+p.side[k]*side
       body.addForceAtPoint(force,p.point,true)
@@ -201,6 +290,7 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       // This also transfers load under braking, but adds no force in flight.
       body.addTorque(cross(force,massShift),true)
       lateral+=force.z*f.c-force.x*f.s
+      up+=force.y
       const turn=cross(vec(p.point.x-com.x-massShift.x,p.point.y-com.y-massShift.y,p.point.z-com.z-massShift.z),force)
       moment=vec(moment.x+turn.x,moment.y+turn.y,moment.z+turn.z)
       touch[i]=p.point
@@ -227,7 +317,7 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     const tipping=-dot(moment,axle)
     body.addTorque(vec(axle.x*tipping,axle.y*tipping,axle.z*tipping),true)
     const omega0=body.angvel()
-    const resist=(omega0.z*f.c-omega0.x*f.s)*Math.min(1,(b.frontN+b.rearN)/550)*170
+    const resist=(omega0.z*f.c-omega0.x*f.s)*Math.min(1,(b.frontN+b.rearN)/550)*(real&&!b.rearN?45:170)
     body.addTorque(vec(f.s*resist,0,-f.c*resist),true)
     // Ride hands-off with takeoff assistance, or take direct control of
     // pitch rate. Never re-enable leveling on release during the same jump.
@@ -285,7 +375,29 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     leanForce+=dt*10*(clamp(lateral,-1250,1250)-leanForce)
     const bankTarget=airborne?clamp(takeoffBank+.42*rider.lean,-.96,.96):Math.atan2(leanForce,mass*gravity)
     b.bank+=clamp(bankTarget-b.bank,-.35,.35)*dt*7
-    b.crashed=Math.abs(b.pitch)>1.23||b.y<ground(b.x,b.s)-.55
+    const buried=b.y<ground(b.x,b.s)-.55
+    if(!real){b.crashed=Math.abs(b.pitch)>1.23||buried;return}
+    if(airborne)poise.flight(input,dt)
+    else{
+      const sliding=Math.max(blend(Math.abs(b.frontSlipDeg),9,16)*(b.frontN>0?1:.5),blend(Math.abs(b.rearSlipDeg),16,42))
+      poise.ground(up,lateral,Math.max(0,forward),1-sliding,dt)
+    }
+    b.bank=poise.lean;b.leanRate=poise.rate;b.leanTarget=poise.target
+    // How fast the ground is coming up when the wheels meet it.
+    const along=(ground(b.x,b.s+.6)-ground(b.x,b.s-.6))/1.2
+    const closing=-(v.y-along*v.x)/Math.hypot(1,along)
+    if(airborne)dropped=closing
+    else if(dropped){if(dropped>8.2)fall('HARD LANDING',Math.sign(b.bank)||1,vel);dropped=0}
+    if(b.crashed)return
+    const side=Math.sign(b.bank)||1
+    const over=b.bank-Math.asin(clamp(wall,-.7,.7))*(airborne?0:1)
+    const tip=b.pitch-hill(b.s)
+    if(tip<-1.02&&b.frontN>0||tip<-1.23)fall('OVER THE BARS',side,vel)
+    else if(tip>1.2)fall('LOOPED OUT',side,vel)
+    else if(!airborne&&Math.abs(over)>1.08)fall(b.bank*b.leanTarget<0||Math.abs(b.rearSlipDeg)>25?'HIGH SIDE':Math.abs(b.frontSlipDeg)>Math.abs(b.rearSlipDeg)?'FRONT WASHED OUT':'REAR SLID OUT',side,vel)
+    else if(!airborne&&b.speed>3.5&&Math.abs(b.rearSlipDeg)>62)fall('SPUN OUT',side,vel)
+    else if(b.speed>2.5&&ground.hit?.(b.x,b.s))fall('HIT A TREE',side,{x:vel.x*-.15,y:1,z:vel.z*-.15})
+    else if(buried)fall('CRASHED',side,vel)
   }
   wheels.forEach((w,i)=>{
     const name=i?'rear':'front'

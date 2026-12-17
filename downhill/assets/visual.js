@@ -1,5 +1,5 @@
-import {view,controls,snapshot,between} from './ride.js?v=flight7'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=flight7'
+import {view,controls,snapshot,between} from './ride.js?v=flight8'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=flight8'
 
 // Local -Z points toward the front. A forward pedal stroke rises behind
 // the crank, moves toward the bars across the top, and pushes down in front.
@@ -263,7 +263,8 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
   }
   // Tip the chase view slightly with the hill. Following it fully hides the drop.
   function follow(camera,b,slope=0){
-    const a=b.bearing+view.azimuth, h=view.height-.25*slope*Math.cos(a), dist=inspect?3.3:3.93
+    // Hold the view still while a fallen bike spins.
+    const a=(b.facing??b.bearing)+view.azimuth, h=view.height-.25*slope*Math.cos(a), dist=inspect?3.3:3.93
     const focus=b.cameraAnchor||{x:b.x,y:b.y+.92,s:b.s}
     camera.position.set(focus.x-dist*Math.sin(a)*Math.cos(h),focus.y+.08+dist*Math.sin(h),-focus.s+dist*Math.cos(a)*Math.cos(h))
     camera.lookAt(focus.x+.65*Math.sin(b.bearing),focus.y-.04,-focus.s-.65*Math.cos(b.bearing))
@@ -292,13 +293,13 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     if(innerHeight<500)lab.querySelector('small').style.display='none'
     lab.querySelector('a').style.color='#c5f332'
     if(location.search!=='?sandbox')history.replaceState(null,'','?sandbox')
-    const trailModule=await import('./trail.js?v=flight7')
+    const trailModule=await import('./trail.js?v=flight8')
     const modes=document.createElement('nav')
     modes.style.cssText='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'
     lab.append(modes)
     label.textContent='Loading Rapier…'
     let engine
-    try{engine=await import('./experimental.js?v=flight7')}
+    try{engine=await import('./experimental.js?v=flight8')}
     catch(error){console.error(error)}
     let test=!!engine,flat=false,onTrail=false
     const tires=document.createElement('div')
@@ -406,10 +407,20 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     window.addEventListener('keydown',e=>{if(!e.repeat&&e.code==='KeyP')toggle()})
     const input=controls(), keys=new Set()
     let sim,before=null,paused=false,last=performance.now(),acc=0
+    let letGo=false
+    // Get up a few metres back, on the line and already rolling.
+    function getUp(){
+      const old=sim.bike,s=Math.max(onTrail?0:-20,old.s-5)
+      const at=onTrail?trailModule.line(s):Math.max(-30,Math.min(30,flat?old.x:0))
+      const heading=onTrail?Math.atan(trailModule.line(s+.5)-trailModule.line(s-.5)):0
+      sim.dispose();before=null;acc=0
+      sim=engine.experimental({...physics,real:true,heading},2.2,at,onTrail?trailModule.trailHeight:engine.terrain,s)
+    }
     function reset(){
       sim?.dispose?.();before=null
-      if(onTrail)sim=engine.experimental(physics,Number(entry.value)/3.6,0,trailModule.trailHeight,Number(station.value))
-      else sim=test?engine.experimental(physics,flat?10:0,flat?18:0):sandbox(physics)
+      const mode={...physics,real:handling.value==='real'}
+      if(onTrail)sim=engine.experimental(mode,Number(entry.value)/3.6,0,trailModule.trailHeight,Number(station.value))
+      else sim=test?engine.experimental(mode,flat?10:0,flat?18:0):sandbox(physics)
       paused=flat||(onTrail&&Number(entry.value)>0);acc=0
     }
     function pause(lost){paused=lost||!paused;keys.clear()}
@@ -421,12 +432,17 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     entry.setAttribute('aria-label','Entry speed')
     entry.style.cssText=station.style.cssText
     for(const speed of [0,22,36,50,65])entry.add(new Option(speed?speed+' km/h':'Standing start',speed))
+    const handling=document.createElement('select')
+    handling.setAttribute('aria-label','Steering')
+    handling.style.cssText=station.style.cssText
+    handling.add(new Option('Real lean','real'));handling.add(new Option('Old steering','old'))
     const hint=document.createElement('div')
     hint.style.cssText='font:13px system-ui;margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center'
     const info=document.createElement('span')
-    hint.append(info,station,entry);lab.append(hint)
+    hint.append(info,station,entry,handling);lab.append(hint)
     station.onchange=()=>{station.blur();keys.clear();reset()}
     entry.onchange=()=>{entry.blur();keys.clear();reset()}
+    handling.onchange=()=>{handling.blur();keys.clear();reset()}
     function changeSection(delta){
       if(!onTrail)return
       station.selectedIndex=(station.selectedIndex+delta+station.length)%station.length
@@ -448,7 +464,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         button.style.background=active?'#c5f332':'#395362'
         button.style.color=active?'#102435':'white'
       }
-      tires.hidden=!test;keys.clear();reset()
+      tires.hidden=!test;handling.style.display=test?'block':'none';keys.clear();reset()
     }
     for(const [mode,name] of [['trail','Trail'],['park','Bumps & ramps'],['flat','Rolling start'],['classic','Old physics']]){
       const button=document.createElement('button')
@@ -470,6 +486,11 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     window.addEventListener('blur',()=>pause(true))
     function frame(now){
       const command=input.poll(keys,sim.bike,true,()=>{paused=false},pause,reset,changeSection)
+      if(sim.bike.real&&sim.bike.crashed){
+        // Wait for a fresh press, so pedalling into a crash shows the crash.
+        if(!command.pedal)letGo=true
+        else if(letGo&&!paused&&sim.bike.down>.5&&sim.bike.speed<1.2)getUp()
+      }else letGo=false
       const b=sim.bike
       if((flat||(onTrail&&Number(entry.value)))&&paused&&command.pedal&&document.hasFocus())paused=false
       if(!paused)acc+=Math.min(.1,(now-last)/1000)
@@ -492,6 +513,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
           return name.toUpperCase().padEnd(5)+' '+String(force).padStart(4)+' N  '+bar+' '+percent+' '+angle.padStart(5)+'° '+b[name+'Status']
         }
         tires.textContent='TIRE    LOAD     GRIP USED         SLIP\n'+row('front')+'\n'+row('rear')+'\nPitch '+(b.pitch*180/Math.PI).toFixed(1)+'°   Travel F/R '+Math.round(1000*(b.frontStroke||0))+' / '+Math.round(1000*(b.rearStroke||0))+' mm'
+        if(b.real)tires.textContent+='\nLean  '+Math.abs(b.bank*180/Math.PI).toFixed(0).padStart(2)+'° '+(b.bank>.02?'right':b.bank<-.02?'left':'')
         if(b.flightTime>.065)tires.textContent+='\n'+(b.airControl?'PITCH CONTROL':'TAKEOFF ASSIST')+'   '+Math.round(b.pitchRate*180/Math.PI)+'°/s'
       }
       // Everything below places objects. Readouts above use the latest tick.
@@ -515,7 +537,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         camera.rotation.set(pose.pitch*.65-.335,-pose.bearing,-pose.bank*.37,'YXZ')
       }
       sky.position.copy(camera.position)
-      label.textContent=avatar.status||(b.crashed?'CRASH · R / Y':(flat||(onTrail&&Number(entry.value)))&&paused?'ROLLING START · Esc / Start':paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+((test?b.flightTime>.065:b.air)?'AIR':Math.round(b.s)+' m'))
+      label.textContent=avatar.status||(b.crashed?(b.cause?b.cause+' · A / W get up · Y / R restart':'CRASH · R / Y'):(flat||(onTrail&&Number(entry.value)))&&paused?'ROLLING START · Esc / Start':paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+((test?b.flightTime>.065:b.air)?'AIR':Math.round(b.s)+' m'))
       renderer.render(scene,camera);requestAnimationFrame(frame)
     }
     avatar.ready.finally(()=>{last=performance.now();requestAnimationFrame(frame)})

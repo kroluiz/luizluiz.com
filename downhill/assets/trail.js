@@ -104,6 +104,24 @@ export function trailHeight(x,s){
   return base+(.23+feature(d,s)+.095*(1-smooth(Math.abs(w-3.7)/.73)))*smooth((7-w)/2.6)*fades(s,-12,276,8)
 }
 trailHeight.grade=grade
+// Loose ground past the edge of the trail. 0 on the dirt, 1 in the grass.
+trailHeight.rough=(x,s)=>smooth((Math.abs(x-line(s))-3.9)/.9)
+// Trees are placed up front so the physics and the picture share them.
+const forest=[]
+{
+  let n=4177
+  const pick=()=>(n=n*16807%2147483647)/2147483647
+  for(const side of [-1,1])for(let i=0;i<260;i++){
+    const s=pick()*295-12,x=line(s)+side*(7+pick()**1.6*21)
+    forest.push({side,s,x,h:3+8*pick()})
+  }
+}
+const woods=new Map()
+for(const tree of forest)for(let j=Math.floor(tree.s-1);j<=Math.floor(tree.s+1);j++){
+  if(!woods.has(j))woods.set(j,[])
+  woods.get(j).push(tree)
+}
+trailHeight.hit=(x,s)=>(woods.get(Math.floor(s))||[]).some(t=>Math.hypot(t.x-x,t.s-s)<.42)
 export function buildTrail({scene,Geo,Mesh,Mat,Attr,Group,box,texture}){
   const group=new Group();scene.add(group)
   const material=new Mat({vertexColors:true,roughness:.98})
@@ -175,9 +193,9 @@ export function buildTrail({scene,Geo,Mesh,Mat,Attr,Group,box,texture}){
         for(let i=0;i<3;i++)colors.push(...rgb.map(v=>v*shade))
       }
     }
-    for(let i=0;i<260;i++){
-      const s=random()*295-12,x=line(s)+side*(7+random()**1.6*21)
-      const h=3+8*random(),foot=elevation(s)-.1
+    for(const tree of forest){
+      if(tree.side!==side)continue
+      const {s,x,h}=tree,foot=elevation(s)-.1
       cone(x,foot,-s,.16,h*.68,[.19,.092,.045])
       for(let j=0;j<4;j++)cone(x,foot+h*(.13+j*.163),-s,h*(.225-.031*j),h*.4,[.043+.012*j,.117+.029*j,.073+.009*j])
     }

@@ -1,5 +1,5 @@
-import {visuals} from './visual.js?v=flight7';import {view as rideView,turnRate as measuredTurn} from './ride.js?v=flight7';
-import {controls as rideControls,riderStep as rideStep} from './ride.js?v=flight7';
+import {visuals} from './visual.js?v=flight8';import {view as rideView,turnRate as measuredTurn} from './ride.js?v=flight8';
+import {controls as rideControls,riderStep as rideStep} from './ride.js?v=flight8';
 /*!
 Three.js
 The MIT License
