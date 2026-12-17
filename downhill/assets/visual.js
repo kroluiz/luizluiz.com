@@ -1,5 +1,5 @@
-import {view,controls,snapshot,between} from './ride.js?v=flight6'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=flight6'
+import {view,controls,snapshot,between} from './ride.js?v=flight7'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=flight7'
 
 // Local -Z points toward the front. A forward pedal stroke rises behind
 // the crank, moves toward the bars across the top, and pushes down in front.
@@ -261,8 +261,9 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     }
     return {root,update,ready,get status(){return failed?'Bike asset failed':bike?'':'Loading bike…'}}
   }
-  function follow(camera,b){
-    const a=b.bearing+view.azimuth, h=view.height, dist=inspect?3.3:3.93
+  // Tip the chase view slightly with the hill. Following it fully hides the drop.
+  function follow(camera,b,slope=0){
+    const a=b.bearing+view.azimuth, h=view.height-.25*slope*Math.cos(a), dist=inspect?3.3:3.93
     const focus=b.cameraAnchor||{x:b.x,y:b.y+.92,s:b.s}
     camera.position.set(focus.x-dist*Math.sin(a)*Math.cos(h),focus.y+.08+dist*Math.sin(h),-focus.s+dist*Math.cos(a)*Math.cos(h))
     camera.lookAt(focus.x+.65*Math.sin(b.bearing),focus.y-.04,-focus.s-.65*Math.cos(b.bearing))
@@ -291,13 +292,13 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     if(innerHeight<500)lab.querySelector('small').style.display='none'
     lab.querySelector('a').style.color='#c5f332'
     if(location.search!=='?sandbox')history.replaceState(null,'','?sandbox')
-    const trailModule=await import('./trail.js?v=flight6')
+    const trailModule=await import('./trail.js?v=flight7')
     const modes=document.createElement('nav')
     modes.style.cssText='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'
     lab.append(modes)
     label.textContent='Loading Rapier…'
     let engine
-    try{engine=await import('./experimental.js?v=flight6')}
+    try{engine=await import('./experimental.js?v=flight7')}
     catch(error){console.error(error)}
     let test=!!engine,flat=false,onTrail=false
     const tires=document.createElement('div')
@@ -434,6 +435,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     function choose(mode){
       onTrail=mode==='trail';trail.visible=onTrail
       for(const m of parkMeshes)m.visible=!onTrail
+      ground.visible=!onTrail
       if(onTrail)ground.material.color.set(0x839461)
       else ground.material.color.set(0xffffff)
       station.style.display=entry.style.display=onTrail?'block':'none'
@@ -506,7 +508,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         info.textContent=(b.s>265?'Finish':zone?.[0]||'Run-up')+'　·　LB / RB or N'
       }
       key.position.set(pose.x+6,pose.y+10,-pose.s+4);key.target.position.set(pose.x,pose.y,-pose.s)
-      if(view.third)follow(camera,pose)
+      if(view.third)follow(camera,pose,onTrail&&!inspect?Math.atan(trailModule.grade(pose.s)):0)
       else{
         const offset=new Vec(.13*(pose.rider.lean||0),1.485-(pose.rider.compression||0)*.065,.445-(pose.rider.weight||0)*.048-upright(pose))
         camera.position.copy(offset.applyQuaternion(avatar.root.quaternion)).add(avatar.root.position)

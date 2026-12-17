@@ -1,6 +1,6 @@
 import R from './rapier/rapier.js'
-import {terrain as classic,ramps} from './park.js?v=flight6'
-import {turnRate} from './ride.js?v=flight6'
+import {terrain as classic,ramps} from './park.js?v=flight7'
+import {turnRate} from './ride.js?v=flight7'
 await R.init()
 export function terrain(x,s){
   for(const start of ramps){
@@ -114,18 +114,21 @@ function suspension(w,compression,kg){
 
 export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
   const world=new R.World(vec(0,-gravity,0));world.timestep=dt
+  // Set off already lined up with the hill.
+  const hill=s=>Math.atan(ground.grade?.(s)||0),tilt=hill(start),st=Math.sin(tilt),ct=Math.cos(tilt)
   const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setCanSleep(false)
-    .setTranslation(start,.92+ground(lane,start),lane).setLinvel(speed,0,0)
+    .setTranslation(start-.395*st,.92-.47*(1-ct)+ground(lane,start),lane).setLinvel(speed*ct,speed*st,0)
+    .setRotation({x:0,y:0,z:Math.sin(tilt/2),w:Math.cos(tilt/2)})
     .setAdditionalMassProperties(mass,vec(),vec(13,32,52),identity))
   body.recomputeMassPropertiesFromColliders()
   const rider={weight:0,lean:0,compression:0},velocity={...rider}
-  const b={experimental:true,x:lane,s:start,y:ground(lane,start),bearing:0,speed,travel:0,shock:0,pitch:0,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
+  const b={experimental:true,x:lane,s:start,y:ground(lane,start),bearing:0,speed,travel:0,shock:0,pitch:tilt,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
   const wheels=[.73,-.55].map((d,i)=>{
     const staticLoad=mass*gravity*(i?.73:.55)/1.28
     return {d,staticLoad,previous:0,stroke:staticLoad/8500,velocity:0,load:staticLoad,omega:speed/radius,spin:0,brake:0}
   })
   const chain=av(240)
-  let takeoffBank=0,leanForce=0,bar=0,freeTime=0,controlled=false,contactTime=0,held=0
+  let takeoffBank=0,leanForce=0,bar=0,freeTime=0,controlled=false,contactTime=0,held=0,wall=0
   function step(input){
     if(b.crashed)return
     for(const k of Object.keys(rider)){
@@ -139,13 +142,17 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     // Assisted steering gives less lock at speed. Lean requests a small bar
     // correction, never a direct yaw rate or extra lateral tire force.
     b.steer=(bar+.18*rider.lean)*(.045+.45/(1+(forward/5)**2))
+    // A bank holds the bike through a tighter arc than flat ground does.
+    b.steer*=1+1.5*clamp(wall*Math.sign(b.steer),0,.7)
     b.brake=input.brake
     body.resetForces(true);body.resetTorques(true)
     body.addForce(vec(-.24*v.x*Math.abs(v.x),0,-.24*v.z*Math.abs(v.z)),true)
     const drive=.59*mass*chain.apply(Math.max(0,forward),+input.pedal,f.sp)*(input.sprint?1.24:1)
     const offset=fraction*(rider.weight<0?.465:.30)*rider.weight
     const massShift=vec(offset*f.cp*f.c,offset*f.sp,offset*f.cp*f.s)
-    let lateral=0,tipping=0
+    let lateral=0,moment=vec()
+    const touch=[]
+    let banked=0
     const com=body.translation()
     for(const [i,w] of wheels.entries()){
       const name=i?'rear':'front'
@@ -194,8 +201,10 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       // This also transfers load under braking, but adds no force in flight.
       body.addTorque(cross(force,massShift),true)
       lateral+=force.z*f.c-force.x*f.s
-      const moment=cross(vec(p.point.x-com.x-massShift.x,p.point.y-com.y-massShift.y,p.point.z-com.z-massShift.z),force)
-      tipping+=moment.x*f.c+moment.z*f.s
+      const turn=cross(vec(p.point.x-com.x-massShift.x,p.point.y-com.y-massShift.y,p.point.z-com.z-massShift.z),force)
+      moment=vec(moment.x+turn.x,moment.y+turn.y,moment.z+turn.z)
+      touch[i]=p.point
+      if(w.load>0)banked+=(p.normal.z*f.c-p.normal.x*f.s)/2
       b[name+'Load']=w.load/w.staticLoad
       b[name+'N']=w.load
       b[name+'SlipDeg']=slip*180/Math.PI
@@ -209,10 +218,14 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       // the spring stroke alone would sink the wheel into a rock.
       b[name+'Drawn']=(w.load>0?Math.max(stroke,Math.min(.215,compression+w.staticLoad/8500)):stroke)-w.staticLoad/8500
     }
+    wall+=(banked-wall)*(1-Math.exp(-dt*12))
     // The rider balances the tipping moment by leaning. Cancel it before the
     // solver runs. Removing roll afterwards lets a pitched frame turn part of
     // it into yaw, which used to tighten corners with the weight back.
-    body.addTorque(vec(-f.c*tipping,0,-f.s*tipping),true)
+    // A bike tips about the line between its tires, so this follows the slope.
+    const axle=unit(vec(touch[0].x-touch[1].x,touch[0].y-touch[1].y,touch[0].z-touch[1].z))
+    const tipping=-dot(moment,axle)
+    body.addTorque(vec(axle.x*tipping,axle.y*tipping,axle.z*tipping),true)
     const omega0=body.angvel()
     const resist=(omega0.z*f.c-omega0.x*f.s)*Math.min(1,(b.frontN+b.rearN)/550)*170
     body.addTorque(vec(f.s*resist,0,-f.c*resist),true)
@@ -232,14 +245,16 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       const rate=omega0.z*f.c-omega0.x*f.s
       const axis=held-input.weight
       if(Math.abs(axis)>.035)controlled=true
+      // Judge attitude against the hill below, so landings match its slope.
+      const pitch=f.pitch-hill(base.x)*Math.cos(f.yaw)
       let accel
       if(controlled){
         // Limit authority toward extreme angles without blocking recovery.
-        const room=1-blend(f.pitch*Math.sign(axis),.18,.62)
+        const room=1-blend(pitch*Math.sign(axis),.18,.62)
         const target=axis*1.25*room
         accel=clamp((target-rate)*14,-5,5)
       }else{
-        const desired=clamp(-3.5*(f.pitch+.14*held),-1.18,1.18)
+        const desired=clamp(-3.5*(pitch+.14*held),-1.18,1.18)
         accel=blend(freeTime,.015,.22)*4.8*Math.tanh((desired-rate)*1.6)
       }
       // Small yaw corrections rotate the bike, never its flight path.
