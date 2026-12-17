@@ -1,5 +1,5 @@
-import {view,controls} from './ride.js?v=flight5'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=flight5'
+import {view,controls,snapshot,between} from './ride.js?v=flight6'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=flight6'
 
 // Local -Z points toward the front. A forward pedal stroke rises behind
 // the crank, moves toward the bars across the top, and pushes down in front.
@@ -97,6 +97,10 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     group.add(part);return part
   }
   let inspect=false
+  // The physics frame pitches around the cranks under the rider's mass. Slide
+  // the rider along the frame to stay there. Rigidly attached, they swung up to
+  // half a metre behind the pivot. Reach limits how far they can follow.
+  const upright=b=>b.experimental?Math.max(-.16,Math.min(.16,.42*Math.sin(b.pitch))):0
   function model(scene){
     const root=new Group(),extras=new Group(),front=new Group()
     scene.add(root);root.add(extras,front)
@@ -208,8 +212,8 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         const t=.13+j*.066
         oval([0,anchor[1]+t*(mount[1]-anchor[1]),anchor[2]+t*(mount[2]-anchor[2])],.039,.008,.039,orange).rotation.x=-.8
       }
-      const x=(r.lean||0)*.205,y=1.016-drop-(r.compression||0)*.137,z=.166-(r.weight||0)*.205
-      const hips=[x,y,z],chest=[x*1.1,y+.337+(r.compression||0)*.016,z*.58-.246]
+      const x=(r.lean||0)*.205,y=1.016-drop-(r.compression||0)*.137,z=.166-(r.weight||0)*.205-upright(b)
+      const hips=[x,y,z],chest=[x*1.1,y+.337+(r.compression||0)*.016,z*.58-.246-.2*upright(b)]
       oval(hips,.168,.124,.126,black)
       const torso=segment(jersey,hips,chest,cloth)
       // Shoulder yoke, race stripe and waist panel follow the spine.
@@ -287,13 +291,13 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     if(innerHeight<500)lab.querySelector('small').style.display='none'
     lab.querySelector('a').style.color='#c5f332'
     if(location.search!=='?sandbox')history.replaceState(null,'','?sandbox')
-    const trailModule=await import('./trail.js?v=flight5')
+    const trailModule=await import('./trail.js?v=flight6')
     const modes=document.createElement('nav')
     modes.style.cssText='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'
     lab.append(modes)
     label.textContent='Loading Rapier…'
     let engine
-    try{engine=await import('./experimental.js?v=flight5')}
+    try{engine=await import('./experimental.js?v=flight6')}
     catch(error){console.error(error)}
     let test=!!engine,flat=false,onTrail=false
     const tires=document.createElement('div')
@@ -400,9 +404,9 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     guide.firstChild.onclick=toggle
     window.addEventListener('keydown',e=>{if(!e.repeat&&e.code==='KeyP')toggle()})
     const input=controls(), keys=new Set()
-    let sim,paused=false,last=performance.now(),acc=0
+    let sim,before=null,paused=false,last=performance.now(),acc=0
     function reset(){
-      sim?.dispose?.()
+      sim?.dispose?.();before=null
       if(onTrail)sim=engine.experimental(physics,Number(entry.value)/3.6,0,trailModule.trailHeight,Number(station.value))
       else sim=test?engine.experimental(physics,flat?10:0,flat?18:0):sandbox(physics)
       paused=flat||(onTrail&&Number(entry.value)>0);acc=0
@@ -468,7 +472,11 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       if((flat||(onTrail&&Number(entry.value)))&&paused&&command.pedal&&document.hasFocus())paused=false
       if(!paused)acc+=Math.min(.1,(now-last)/1000)
       last=now
-      while(acc>=1/240){sim.step(command);acc-=1/240}
+      while(acc>=1/240){
+        acc-=1/240
+        if(acc<1/240)before=snapshot(b)
+        sim.step(command)
+      }
       if(!test){b.steer=command.steer*.21;b.brake=command.brake}
       else{
         tires.hidden=inspect&&innerWidth<870
@@ -484,18 +492,25 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         tires.textContent='TIRE    LOAD     GRIP USED         SLIP\n'+row('front')+'\n'+row('rear')+'\nPitch '+(b.pitch*180/Math.PI).toFixed(1)+'°   Travel F/R '+Math.round(1000*(b.frontStroke||0))+' / '+Math.round(1000*(b.rearStroke||0))+' mm'
         if(b.flightTime>.065)tires.textContent+='\n'+(b.airControl?'PITCH CONTROL':'TAKEOFF ASSIST')+'   '+Math.round(b.pitchRate*180/Math.PI)+'°/s'
       }
-      avatar.update(b,b.rider,view.third)
+      // Everything below places objects. Readouts above use the latest tick.
+      const pose=between(before,b,acc*240)
+      if(test){
+        // The fork slides at an angle, so it moves further than the axle rises.
+        pose.travel=b.frontDrawn===undefined?pose.travel:pose.frontDrawn/.875
+        pose.shock=pose.rearDrawn??pose.shock
+      }
+      avatar.update(pose,pose.rider,view.third)
       if(onTrail){
         trail.userData.update(b.s)
         const zone=trailModule.sections.filter(([,s])=>s<=b.s+.1).at(-1)
         info.textContent=(b.s>265?'Finish':zone?.[0]||'Run-up')+'　·　LB / RB or N'
       }
-      key.position.set(b.x+6,b.y+10,-b.s+4);key.target.position.set(b.x,b.y,-b.s)
-      if(view.third)follow(camera,b)
+      key.position.set(pose.x+6,pose.y+10,-pose.s+4);key.target.position.set(pose.x,pose.y,-pose.s)
+      if(view.third)follow(camera,pose)
       else{
-        const offset=new Vec(.13*(b.rider.lean||0),1.485-(b.rider.compression||0)*.065,.445-(b.rider.weight||0)*.048)
+        const offset=new Vec(.13*(pose.rider.lean||0),1.485-(pose.rider.compression||0)*.065,.445-(pose.rider.weight||0)*.048-upright(pose))
         camera.position.copy(offset.applyQuaternion(avatar.root.quaternion)).add(avatar.root.position)
-        camera.rotation.set(b.pitch*.65-.335,-b.bearing,-b.bank*.37,'YXZ')
+        camera.rotation.set(pose.pitch*.65-.335,-pose.bearing,-pose.bank*.37,'YXZ')
       }
       sky.position.copy(camera.position)
       label.textContent=avatar.status||(b.crashed?'CRASH · R / Y':(flat||(onTrail&&Number(entry.value)))&&paused?'ROLLING START · Esc / Start':paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+((test?b.flightTime>.065:b.air)?'AIR':Math.round(b.s)+' m'))

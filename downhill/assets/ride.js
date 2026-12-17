@@ -143,3 +143,27 @@ function instruments(hud){
     dial(252,'TURN',rate/90,0,'#caff66',Math.round(rate/90*100)+'% '+Math.round(rate)+'°/s')
   }
 }
+
+// The display rarely lines up with the 240 Hz physics ticks. Drawing the
+// latest tick makes the ground scroll 3, 4 or 5 ticks per frame, which reads
+// as flicker at speed. Draw a point between the last two ticks instead.
+const angles=new Set(['bearing','crank'])
+export function snapshot(bike) {
+  const pose={...bike}
+  if(bike.rider)pose.rider={...bike.rider}
+  if(bike.cameraAnchor)pose.cameraAnchor={...bike.cameraAnchor}
+  return pose
+}
+export function between(from, to, t) {
+  if(!from)return snapshot(to)
+  const pose={...to}
+  for(const key in to){
+    const a=from[key],b=to[key]
+    if(typeof b==='number'&&typeof a==='number'){
+      let change=b-a
+      if(angles.has(key))change-=2*Math.PI*Math.round(change/(2*Math.PI))
+      pose[key]=a+change*t
+    }else if(b&&a&&typeof b==='object'&&typeof a==='object')pose[key]=between(a,b,t)
+  }
+  return pose
+}
