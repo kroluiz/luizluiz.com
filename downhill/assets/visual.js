@@ -1,5 +1,5 @@
-import {view,controls} from './ride.js?v=trail4'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=trail4'
+import {view,controls} from './ride.js?v=flight5'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=flight5'
 
 // Local -Z points toward the front. A forward pedal stroke rises behind
 // the crank, moves toward the bars across the top, and pushes down in front.
@@ -287,13 +287,13 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     if(innerHeight<500)lab.querySelector('small').style.display='none'
     lab.querySelector('a').style.color='#c5f332'
     if(location.search!=='?sandbox')history.replaceState(null,'','?sandbox')
-    const trailModule=await import('./trail.js?v=trail4')
+    const trailModule=await import('./trail.js?v=flight5')
     const modes=document.createElement('nav')
     modes.style.cssText='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'
     lab.append(modes)
     label.textContent='Loading Rapier…'
     let engine
-    try{engine=await import('./experimental.js?v=trail4')}
+    try{engine=await import('./experimental.js?v=flight5')}
     catch(error){console.error(error)}
     let test=!!engine,flat=false,onTrail=false
     const tires=document.createElement('div')
@@ -403,20 +403,25 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     let sim,paused=false,last=performance.now(),acc=0
     function reset(){
       sim?.dispose?.()
-      if(onTrail)sim=engine.experimental(physics,0,0,trailModule.trailHeight,Number(station.value))
+      if(onTrail)sim=engine.experimental(physics,Number(entry.value)/3.6,0,trailModule.trailHeight,Number(station.value))
       else sim=test?engine.experimental(physics,flat?10:0,flat?18:0):sandbox(physics)
-      paused=flat;acc=0
+      paused=flat||(onTrail&&Number(entry.value)>0);acc=0
     }
     function pause(lost){paused=lost||!paused;keys.clear()}
     const station=document.createElement('select')
     station.setAttribute('aria-label','Trail start')
     station.style.cssText='font:700 13px system-ui;background:#18384b;color:white;border:1px solid #809492;border-radius:5px;padding:5px;cursor:pointer'
     for(const [name,start] of trailModule.sections)station.add(new Option(name+' · '+start+' m',start))
+    const entry=document.createElement('select')
+    entry.setAttribute('aria-label','Entry speed')
+    entry.style.cssText=station.style.cssText
+    for(const speed of [0,22,36,50,65])entry.add(new Option(speed?speed+' km/h':'Standing start',speed))
     const hint=document.createElement('div')
-    hint.style.cssText='font:13px system-ui;margin-top:8px;display:flex;gap:8px;align-items:center'
+    hint.style.cssText='font:13px system-ui;margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center'
     const info=document.createElement('span')
-    hint.append(info,station);lab.append(hint)
+    hint.append(info,station,entry);lab.append(hint)
     station.onchange=()=>{station.blur();keys.clear();reset()}
+    entry.onchange=()=>{entry.blur();keys.clear();reset()}
     function changeSection(delta){
       if(!onTrail)return
       station.selectedIndex=(station.selectedIndex+delta+station.length)%station.length
@@ -427,7 +432,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       for(const m of parkMeshes)m.visible=!onTrail
       if(onTrail)ground.material.color.set(0x839461)
       else ground.material.color.set(0xffffff)
-      station.style.display=onTrail?'block':'none'
+      station.style.display=entry.style.display=onTrail?'block':'none'
       info.textContent={trail:'Start at',park:'Straight lane with six bumps and two launch ramps.',flat:'Coast from 36 km/h on level ground. Press Start or Esc.',classic:'Original handling on the straight ramp lane.'}[mode]
       test=mode!=='classic';flat=mode==='flat'
       for(const {curved,panels} of rampSets)for(const mesh of panels)mesh.visible=!onTrail&&curved===test
@@ -460,7 +465,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     function frame(now){
       const command=input.poll(keys,sim.bike,true,()=>{paused=false},pause,reset,changeSection)
       const b=sim.bike
-      if(flat&&paused&&command.pedal&&document.hasFocus())paused=false
+      if((flat||(onTrail&&Number(entry.value)))&&paused&&command.pedal&&document.hasFocus())paused=false
       if(!paused)acc+=Math.min(.1,(now-last)/1000)
       last=now
       while(acc>=1/240){sim.step(command);acc-=1/240}
@@ -477,6 +482,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
           return name.toUpperCase().padEnd(5)+' '+String(force).padStart(4)+' N  '+bar+' '+percent+' '+angle.padStart(5)+'° '+b[name+'Status']
         }
         tires.textContent='TIRE    LOAD     GRIP USED         SLIP\n'+row('front')+'\n'+row('rear')+'\nPitch '+(b.pitch*180/Math.PI).toFixed(1)+'°   Travel F/R '+Math.round(1000*(b.frontStroke||0))+' / '+Math.round(1000*(b.rearStroke||0))+' mm'
+        if(b.flightTime>.065)tires.textContent+='\n'+(b.airControl?'PITCH CONTROL':'TAKEOFF ASSIST')+'   '+Math.round(b.pitchRate*180/Math.PI)+'°/s'
       }
       avatar.update(b,b.rider,view.third)
       if(onTrail){
@@ -492,7 +498,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         camera.rotation.set(b.pitch*.65-.335,-b.bearing,-b.bank*.37,'YXZ')
       }
       sky.position.copy(camera.position)
-      label.textContent=avatar.status||(b.crashed?'CRASH · R / Y':flat&&paused?'ROLLING START · Esc / Start':paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+(b.air?'AIR':Math.round(b.s)+' m'))
+      label.textContent=avatar.status||(b.crashed?'CRASH · R / Y':(flat||(onTrail&&Number(entry.value)))&&paused?'ROLLING START · Esc / Start':paused?'PAUSED · Esc / Start':Math.round(b.speed*3.6)+' km/h · '+((test?b.flightTime>.065:b.air)?'AIR':Math.round(b.s)+' m'))
       renderer.render(scene,camera);requestAnimationFrame(frame)
     }
     avatar.ready.finally(()=>{last=performance.now();requestAnimationFrame(frame)})

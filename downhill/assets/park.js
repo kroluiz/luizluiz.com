@@ -1,4 +1,4 @@
-import {riderStep,turnRate} from './ride.js?v=trail4'
+import {riderStep,turnRate} from './ride.js?v=flight5'
 export const bumps=[14,18,22,25,28,31]
 export const ramps=[42,75]
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))

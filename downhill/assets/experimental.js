@@ -1,6 +1,6 @@
 import R from './rapier/rapier.js'
-import {terrain as classic,ramps} from './park.js?v=trail4'
-import {turnRate} from './ride.js?v=trail4'
+import {terrain as classic,ramps} from './park.js?v=flight5'
+import {turnRate} from './ride.js?v=flight5'
 await R.init()
 export function terrain(x,s){
   for(const start of ramps){
@@ -32,7 +32,7 @@ function posture(body,f,rider){
   const pos=body.translation()
   const height=.92-.15*fraction*rider.compression
   // Rider remains partially upright above the crank as the frame pitches.
-  const shift=.47*f.sp
+  const shift=.395*f.sp
   return vec(pos.x+shift*f.c,pos.y-height+.47*(1-f.cp),pos.z+shift*f.s)
 }
 // Roll a circular tire over the height field. At a lip the last contact can
@@ -61,7 +61,14 @@ function patch(x,z,heading,ground){
   let normal=unit(vec(x-point.x,top-point.y,z-point.z))
   if(ground!==terrain){
     const d=.075
-    const bank=(ground(point.z+c*d,point.x-s*d)-ground(point.z-c*d,point.x+s*d))/(2*d)
+    // Average cross-slope over a rolling contact footprint. A sharp
+    // rock edge under one sample must not act like a full banked turn.
+    let bank=0
+    for(const along of [-.11,0,.11]){
+      const x0=point.x+along*c,z0=point.z+along*s
+      bank+=(ground(z0+c*d,x0-s*d)-ground(z0-c*d,x0+s*d))/(6*d)
+    }
+    bank=.85*Math.tanh(bank/.85)
     normal=unit(vec(normal.x+s*bank*normal.y,normal.y,normal.z-c*bank*normal.y))
   }
   const side=unit(cross(vec(c,0,s),normal))
@@ -73,6 +80,36 @@ function blend(value,low,high){
   return t*t*(3-2*t)
 }
 
+// Integrate the unsprung wheel relative to the frame. A tire can push
+// upward but cannot pull the axle down into the next hollow.
+function suspension(w,compression,kg){
+  const kt=70000,ks=8500,rest=w.staticLoad/ks
+  const substeps=5,h=dt/substeps
+  const rate=clamp((compression-w.previous)/dt,-18,18)
+  let contact=0,support=0
+  for(let n=1;n<=substeps;n++){
+    const floor=w.previous+(compression-w.previous)*n/substeps
+    const depth=floor+rest+w.staticLoad/kt-w.stroke
+    const normal=depth>0?clamp(kt*depth+185*(rate-w.velocity),0,10000):0
+    const spring=ks*w.stroke+45000*Math.max(0,w.stroke-.16)
+    const damper=w.velocity*(w.velocity>0?780:1090)
+    const force=spring+damper
+    w.velocity+=h*(normal-force)/kg
+    w.stroke+=h*w.velocity
+    if(w.stroke<0){w.stroke=0;w.velocity=Math.max(0,w.velocity)}
+    if(w.stroke>.2){w.stroke=.2;w.velocity=Math.min(0,w.velocity)}
+    contact+=normal
+    support+=clamp(force,0,7500)
+  }
+  w.previous=compression
+  w.load=contact/substeps
+  // At bottom-out the rider absorbs the excess through legs and arms.
+  const stop=blend(compression+rest,.16,.205)
+  const bottom=clamp(1700+45000*(compression+rest-.16)+rate*(rate>0?820:1900),0,7500)
+  const response=support/substeps
+  return {stroke:w.stroke,support:w.load>0?response+stop*(bottom-response):0}
+}
+
 export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
   const world=new R.World(vec(0,-gravity,0));world.timestep=dt
   const body=world.createRigidBody(R.RigidBodyDesc.dynamic().setCanSleep(false)
@@ -80,13 +117,13 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     .setAdditionalMassProperties(mass,vec(),vec(13,32,52),identity))
   body.recomputeMassPropertiesFromColliders()
   const rider={weight:0,lean:0,compression:0},velocity={...rider}
-  const b={experimental:true,x:lane,s:start,y:ground(lane,start),bearing:0,speed,pitch:0,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
+  const b={experimental:true,x:lane,s:start,y:ground(lane,start),bearing:0,speed,travel:0,shock:0,pitch:0,bank:0,spin:0,crank:0,steer:0,turnRate:0,rider}
   const wheels=[.73,-.55].map((d,i)=>{
     const staticLoad=mass*gravity*(i?.73:.55)/1.28
-    return {d,staticLoad,previous:0,load:staticLoad,omega:speed/radius,spin:0,brake:0}
+    return {d,staticLoad,previous:0,stroke:staticLoad/8500,velocity:0,load:staticLoad,omega:speed/radius,spin:0,brake:0}
   })
   const chain=av(240)
-  let bar=0,freeTime=0,trim=0
+  let takeoffBank=0,leanForce=0,bar=0,freeTime=0,controlled=false,contactTime=0
   function step(input){
     if(b.crashed)return
     for(const k of Object.keys(rider)){
@@ -112,14 +149,7 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       const dist=w.d*f.cp-radius*f.sp
       const p=patch(base.x+f.c*dist,base.z+f.s*dist,f.yaw+(i?0:b.steer),ground)
       const compression=p.top-(base.y+w.d*f.sp+radius*f.cp)
-      const rate=(compression-w.previous)/dt
-      w.previous=compression
-      const sag=w.staticLoad/8500
-      // Wheel travel is 200 mm including static sag. Progressive bump stop.
-      const stroke=clamp(compression+sag,0,.2)
-      const spring=8500*stroke+45000*Math.max(0,compression+sag-.16)
-      const damping=clamp(rate,-6,6)*(rate>0?750:1700)
-      w.load=stroke>0?clamp(spring+damping,0,7500):0
+      const {stroke,support}=suspension(w,compression,i?3.8:3.1)
       const vel=body.velocityAtPoint(p.point)
       const along=dot(vel,p.forward),across=dot(vel,p.side)
       const slip=Math.atan2(across,Math.max(1.5,Math.abs(along)))
@@ -127,7 +157,9 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       w.brake+=((input[name]||0)-w.brake)*(1-Math.exp(-dt*32))
       // Implicit rolling constraint with finite wheel inertia and brake torque.
       const inertia=i?.185:.155
-      const spin=w.omega+dt*(i?drive*radius:0)/inertia
+      // A freehub stops driving an unloaded wheel when it outruns the crank.
+      const coupling=w.load>0?1:1-blend(w.omega*radius-forward,0,1.2)
+      const spin=w.omega+dt*(i?drive*radius*coupling:0)/inertia
       const stopped=Math.sign(spin)*Math.max(0,Math.abs(spin)-dt*w.brake*(i?178:285)/inertia)
       const demand=(stopped*radius-along)/(dt*(radius*radius/inertia+1/mass))
       // Rolling tires share force between cornering and driving. Only
@@ -153,7 +185,7 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
       const side=rollingSide+lock*(-cap*across/scrub-rollingSide)
       const roll=longitudinal-.011*w.load*Math.tanh(along)
       const force=vec()
-      for(const k of ['x','y','z'])force[k]=p.normal[k]*w.load+p.forward[k]*roll+p.side[k]*side
+      for(const k of ['x','y','z'])force[k]=p.normal[k]*support+p.forward[k]*roll+p.side[k]*side
       body.addForceAtPoint(force,p.point,true)
       // (contact - shifted COM) × F = original torque - shift × F.
       // This also transfers load under braking, but adds no force in flight.
@@ -172,22 +204,38 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     const omega0=body.angvel()
     const resist=(omega0.z*f.c-omega0.x*f.s)*Math.min(1,(b.frontN+b.rearN)/550)*170
     body.addTorque(vec(f.s*resist,0,-f.c*resist),true)
-    // Preserve takeoff momentum, then gradually blend in a bounded rider
-    // correction. The stick trims pitch without snapping to a fixed angle.
+    // Ride hands-off with takeoff assistance, or take direct control of
+    // pitch rate. Never re-enable leveling on release during the same jump.
     const airborne=b.frontN+b.rearN<2
-    freeTime=airborne?freeTime+dt:0
-    trim+=(-.135*rider.weight-trim)*(1-Math.exp(-dt*5))
+    contactTime=airborne?0:contactTime+dt
+    if(contactTime>.085){freeTime=0;controlled=false}
     if(airborne){
+      if(!b.air)takeoffBank=b.bank
+      freeTime+=dt
       const rate=omega0.z*f.c-omega0.x*f.s
-      const correction=blend(freeTime,.015,.22)
-      const desired=clamp(3.5*(trim-f.pitch),-1.18,1.18)
-      const assist=correction*52*4.8*Math.tanh((desired-rate)*1.6)
-      body.addTorque(vec(-f.s*assist,0,f.c*assist),true)
+      const axis=-input.weight
+      if(Math.abs(axis)>.035)controlled=true
+      let accel
+      if(controlled){
+        // Limit authority toward extreme angles without blocking recovery.
+        const room=1-blend(f.pitch*Math.sign(axis),.18,.62)
+        const target=axis*1.25*room
+        accel=clamp((target-rate)*14,-5,5)
+      }else{
+        const desired=clamp(-3.5*f.pitch,-1.18,1.18)
+        accel=blend(freeTime,.015,.22)*4.8*Math.tanh((desired-rate)*1.6)
+      }
+      // Small yaw corrections rotate the bike, never its flight path.
+      const yawAccel=blend(freeTime,.02,.115)*clamp((-bar*.65-omega0.y)*5,-3.5,3.5)
+      body.addTorque(vec(-f.s*52*accel,32*yawAccel,f.c*52*accel),true)
     }
     world.step()
     const next=frame(body),omega=body.angvel()
     // Suppress only rotation around the bicycle's longitudinal axis.
     const pitchRate=omega.z*next.c-omega.x*next.s
+    b.pitchRate=pitchRate
+    b.airControl=airborne&&controlled
+    b.flightTime=airborne?freeTime:0
     body.setRotation(next.rotation,true)
     body.setAngvel(vec(-next.s*pitchRate,omega.y,next.c*pitchRate),true)
     const pos=posture(body,next,rider),vel=body.linvel()
@@ -197,9 +245,14 @@ export function experimental({av},speed=0,lane=0,ground=terrain,start=0){
     b.speed=Math.hypot(vel.x,vel.z);b.air=airborne
     b.cameraAnchor={x:body.translation().z,s:body.translation().x,y:body.translation().y}
     b.spin=wheels[0].spin;b.rearSpin=wheels[1].spin;b.crank=chain.chain.crank
-    b.travel=b.frontStroke-wheels[0].staticLoad/8500
-    b.shock=b.rearStroke-wheels[1].staticLoad/8500
-    b.bank+=(Math.atan2(lateral,mass*gravity)-b.bank)*dt*7
+    // Filter only the displayed stroke, never what drives tire forces.
+    const visualResponse=1-Math.exp(-dt/.019)
+    b.travel+=visualResponse*(b.frontStroke-wheels[0].staticLoad/8500-b.travel)
+    b.shock+=visualResponse*(b.rearStroke-wheels[1].staticLoad/8500-b.shock)
+    // Lean follows sustained cornering, not short lateral impact peaks.
+    leanForce+=dt*10*(clamp(lateral,-1250,1250)-leanForce)
+    const bankTarget=airborne?clamp(takeoffBank+.42*rider.lean,-.96,.96):Math.atan2(leanForce,mass*gravity)
+    b.bank+=clamp(bankTarget-b.bank,-.35,.35)*dt*7
     b.crashed=Math.abs(b.pitch)>1.23||b.y<ground(b.x,b.s)-.55
   }
   wheels.forEach((w,i)=>{
