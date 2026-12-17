@@ -1,11 +1,11 @@
 import R from './rapier/rapier.js'
-import {terrain as classic,ramps} from './park.js?v=rapier1'
-import {turnRate} from './ride.js?v=rapier1'
+import {terrain as classic,ramps} from './park.js?v=handling2'
+import {turnRate} from './ride.js?v=handling2'
 await R.init()
 export function terrain(x,s){
   for(const start of ramps){
     const h=start===42?1:1.65,t=s-start+h
-    if(t>=0&&t<=2*h)return Math.min(1,Math.max(0,5-Math.abs(x)))*t*t/(4*h)
+    if(t>=0&&s<=start+h)return Math.min(1,Math.max(0,5-Math.abs(x)))*t*t/(4*h)
   }
   return classic(x,s)
 }
@@ -49,6 +49,14 @@ function patch(x,z,heading){
     const u=x+c*d,v=z+s*d,y=terrain(v,u)
     if(y+h>top){top=y+h;point=vec(u,y,v)}
   }
+  // Include the exact edge between arc samples. Otherwise the wheel repeatedly
+  // loses and regains height as each discrete sample falls off the lip.
+  if(Math.abs(c)>.001)for(const start of ramps){
+    const end=start+(start===42?1:1.65),d=(end-x)/c
+    if(Math.abs(d)>=radius)continue
+    const v=z+s*d,y=terrain(v,end),height=y+Math.sqrt(radius*radius-d*d)
+    if(height>top){top=height;point=vec(end,y,v)}
+  }
   const normal=unit(vec(x-point.x,top-point.y,z-point.z))
   const side=unit(cross(vec(c,0,s),normal))
   return {point,normal,side,forward:cross(normal,side),top}
@@ -66,7 +74,7 @@ export function experimental({av},speed=0,lane=0){
     return {d,staticLoad,previous:0,load:staticLoad,omega:speed/radius,spin:0,brake:0}
   })
   const chain=av(240)
-  let bar=0
+  let bar=0,freeTime=0
   function step(input){
     if(b.crashed)return
     for(const k of Object.keys(rider)){
@@ -108,15 +116,22 @@ export function experimental({av},speed=0,lane=0){
       const spin=w.omega+dt*(i?drive*radius:0)/inertia
       const stopped=Math.sign(spin)*Math.max(0,Math.abs(spin)-dt*w.brake*(i?178:285)/inertia)
       const demand=(stopped*radius-along)/(dt*(radius*radius/inertia+1/mass))
-      const longitudinal=clamp(demand,-cap,cap)
+      // Rolling tires share force between cornering and driving. Only
+      // heavy deliberate braking can spend the whole rear grip budget.
+      const limit=i?cap*(1-.24*(1-w.brake)*Math.min(1,Math.abs(slip)*14)):cap
+      // When braking locks a wheel the contact still scrubs sideways.
+      // Project friction along the skid instead of dropping all lateral grip.
+      const locked=i && w.brake>.5 && Math.abs(demand)>cap && Math.abs(stopped*radius-along)>.45
+      const scrub=locked?Math.hypot(stopped*radius-along,across):1
+      const longitudinal=locked?cap*(stopped*radius-along)/scrub:clamp(demand,-limit,limit)
       w.omega=stopped-dt*radius*longitudinal/inertia
       w.spin+=dt*w.omega
-      const remaining=Math.sqrt(Math.max(0,cap**2-longitudinal**2))
-      const stiffness=(i?7.8:6.8)*w.staticLoad*Math.pow(w.load/w.staticLoad,i?.95:1.03)
+      const remaining=Math.sqrt(Math.max(0,cap**2-longitudinal**2))*(i?1.09:1)
+      const stiffness=(i?15.5:6.8)*w.staticLoad*Math.pow(w.load/w.staticLoad,i?.95:1.03)
       const sideDemand=-stiffness*slip
       // Beyond peak slip, lateral force falls away progressively.
       const usage=Math.abs(sideDemand)/Math.max(1,remaining)
-      const side=remaining*Math.tanh(sideDemand/Math.max(1,remaining))*(1-.38*clamp((usage-1)/2,0,1))
+      const side=locked?-cap*across/scrub:remaining*Math.tanh(sideDemand/Math.max(1,remaining))*(1-(i?.055:.38)*clamp((usage-1)/2,0,1))
       const roll=longitudinal-.011*w.load*Math.tanh(along)
       const force=vec()
       for(const k of ['x','y','z'])force[k]=p.normal[k]*w.load+p.forward[k]*roll+p.side[k]*side
@@ -132,6 +147,16 @@ export function experimental({av},speed=0,lane=0){
     const omega0=body.angvel()
     const resist=(omega0.z*f.c-omega0.x*f.s)*Math.min(1,(b.frontN+b.rearN)/550)*170
     body.addTorque(vec(f.s*resist,0,-f.c*resist),true)
+    // Assisted pitch control. Ignore brief losses of contact over rough
+    // ground. A sustained flight settles toward level with rider trim.
+    freeTime=b.frontN+b.rearN<2?freeTime+dt:0
+    if(freeTime>.045){
+      const rate=omega0.z*f.c-omega0.x*f.s
+      const target=-.31*rider.weight
+      const desired=clamp(3.1*(target-f.pitch),-1.05,1.05)
+      const assist=clamp((desired-rate)*10,-9,9)*52
+      body.addTorque(vec(-f.s*assist,0,f.c*assist),true)
+    }
     world.step()
     const next=frame(body),omega=body.angvel()
     // Suppress only rotation around the bicycle's longitudinal axis.

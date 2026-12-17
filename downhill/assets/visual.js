@@ -1,5 +1,5 @@
-import {view,controls} from './ride.js?v=rapier1'
-import {terrain,bumps,ramps,sandbox} from './park.js?v=rapier1'
+import {view,controls} from './ride.js?v=handling2'
+import {terrain,bumps,ramps,sandbox} from './park.js?v=handling2'
 
 export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer,physics,loadBike,rig,texture,Basic}){
   function lights(scene){
@@ -40,8 +40,50 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     geo.computeVertexNormals()
     return geo
   }
-  const sphere=surface(16,24,(a,t)=>[Math.sin(a)*Math.sin(t*Math.PI),-Math.cos(t*Math.PI),Math.cos(a)*Math.sin(t*Math.PI)])
-  const tube=surface(1,14,(a,t)=>[Math.sin(a)*.5,t-.5,Math.cos(a)*.5])
+  // Cross sections in longitudinal order. Weld the seams for smooth normals.
+  function profile(rows,roundness=1){
+    const vertices=[],triangles=[],n=24
+    const curve=x=>Math.sign(x)*Math.abs(x)**roundness
+    rows.forEach(([h,w,d=w,z=0],i)=>{
+      for(let j=0;j<n;j++){
+        const a=j*2*Math.PI/n
+        vertices.push(w*curve(Math.sin(a)),h,d*curve(Math.cos(a))+z)
+        if(i){
+          const k=(i-1)*n+j,l=(i-1)*n+(j+1)%n
+          triangles.push(k,l,k+n,l,l+n,k+n)
+        }
+      }
+    })
+    const g=new Geo()
+    g.setAttribute('position',new Attr(new Float32Array(vertices),3))
+    g.setIndex(triangles);g.computeVertexNormals()
+    return g
+  }
+  const sphere=profile(Array.from({length:19},(_,i)=>[-Math.cos(i*Math.PI/18),Math.sin(i*Math.PI/18)]))
+  const tube=profile([[-.5,0],[-.5,.46],[-.46,.5],[.46,.5],[.5,.46],[.5,0]])
+  const beam=profile([[0,.36],[.08,.46],[.38,.43],[.75,.51],[.96,.52],[1,.4]],.64)
+  const jersey=profile([[-.09,.1,.065],[0,.162,.117],[.1,.16,.124],[.25,.151,.12],[.46,.158,.119],[.65,.185,.125],[.82,.207,.118],[.94,.196,.112],[1,.14,.094],[1.04,.075,.073]],.84)
+  const thigh=profile([[-.14,.03],[-.045,.088],[.08,.099],[.21,.096],[.57,.086],[.81,.078],[.98,.072],[1.07,.046],[1.1,.01]])
+  const calf=profile([[-.09,.021],[0,.065],[.13,.068],[.29,.064],[.56,.049],[.8,.041],[.94,.048],[1,.045]])
+  const sleeve=profile([[-.16,.01],[-.1,.055],[.04,.082],[.26,.078],[.56,.066],[.92,.061],[1.07,.04],[1.1,.01]])
+  const lower=profile([[-.09,.038],[.14,.063],[.35,.058],[.72,.041],[.95,.038],[1,.035]])
+  const shell=profile([[-.085,.103,.135],[-.036,.138,.168],[.018,.142,.177],[.076,.132,.157],[.123,.104,.124],[.149,.054,.067],[.154,0,0]],.83)
+  const chin=profile([[-.127,.095,.088,-.119],[-.116,.114,.108,-.109],[-.07,.123,.123,-.102],[-.045,.117,.114,-.091]],.72)
+  const boot=profile([[-.027,.055,.13],[-.016,.062,.142],[.016,.062,.139],[.042,.061,.114,.018],[.078,.055,.079,.05],[.098,.044,.064,.058]],.66)
+  const yoke=profile([[.745,.205,.126],[.82,.214,.123],[.95,.201,.118],[1.02,.13,.093],[1.05,.075,.074]],.84)
+  const stripe=profile([[.675,.195,.129],[.736,.205,.128]],.84)
+  const waist=profile([[.02,.166,.124],[.13,.163,.128]],.84)
+  const armBand=profile([[.26,.08],[.44,.074]])
+  // Two-segment reach with an outward bend pole for each knee and elbow.
+  function hinge(a,b,first,second,pole){
+    const start=new Vec(...a),axis=new Vec(...b).sub(start)
+    const distance=Math.max(.001,axis.length())
+    axis.normalize()
+    const bend=new Vec(...pole)
+    bend.addScaledVector(axis,-bend.dot(axis)).normalize()
+    const along=(first**2-second**2+distance**2)/(2*distance)
+    return start.addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,first**2-along**2))).toArray()
+  }
   function piece(group,shape,color){
     if(!mats.has(color))mats.set(color,new Mat({color,roughness:.65,side:2}))
     const part=new Mesh(shape,mats.get(color))
@@ -76,7 +118,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     function disc(radius,x,y,z,thickness){
       const m=piece(extras,tube,0x525b63)
       m.rotation.z=Math.PI/2;m.scale.set(radius*2,thickness,radius*2)
-      m.position.set(x,y,z);drivetrain.push([m,m.material])
+      m.position.set(x,y,z);m.userData.rest=y;drivetrain.push([m,m.material])
       return m
     }
     const ring=disc(.08,.088,.385,.02,.013)
@@ -99,17 +141,28 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       m.position.copy(v).addScaledVector(delta,.5)
       m.scale.set(w,delta.length()+w*.2,d);m.quaternion.setFromUnitVectors(up,delta.normalize())
     }
-    const pivot=new Vec(0,.811,-.202),axis=new Vec(0,.875,.485).normalize()
+    function segment(shape,a,b,color,width=1,depth=1){
+      const m=item(shape,color),v=new Vec(...a),delta=new Vec(...b).sub(v)
+      m.position.copy(v);m.scale.set(width,delta.length(),depth)
+      m.quaternion.setFromUnitVectors(up,delta.normalize())
+      return m
+    }
+    const pivot=new Vec(),axis=new Vec()
     function update(b,r,third=true){
       index=0
       root.position.set(b.x,b.y,-b.s);root.rotation.set(b.pitch,-b.bearing,-b.bank,'YXZ')
       extras.visible=third
-      const travel=b.travel||0,drop=(b.shock||0)*.45+travel*.5
+      const travel=b.travel||0,drop=b.experimental?0:(b.shock||0)*.45+travel*.5
       const steer=-(b.steer||0)
+      pivot.set(0,third?.82:.811,third?-.366:-.202)
+      axis.set(0,.875,.485).normalize()
       front.quaternion.setFromAxisAngle(axis,steer)
       front.position.copy(pivot).applyQuaternion(front.quaternion).negate().add(pivot)
       if(!b.experimental)front.position.y-=travel*.875
-      stock.position.set(0,1.404,.33)
+      // Re-angle the first-person cockpit about the axle for a longer reach.
+      stock.rotation.x=third?-.31:0
+      stock.position.set(0,1.03,1.06).applyQuaternion(stock.quaternion)
+      stock.position.y+=.374;stock.position.z-=.73
       if(bike){
         wheel.rotation.x=-b.spin;spare.rotation.x=-(b.rearSpin??b.spin)
         wheel.position.set(0,-1.03+travel*.875,-1.06+travel*.485)
@@ -123,59 +176,83 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
         paint.visible=!third
         for(const fn of movements)fn(b)
       }
-      const crank=[0,.385-drop,.02],seat=[0,.82-drop,.13],head=[0,.81-travel*.875,-.202]
-      ring.position.y=crank[1]
-      for(const [part,mat] of drivetrain)part.material=inspect?highlight:mat
-      link([.088,crank[1]+.08,.02],[.088,.434,.55],.011,0x3b4144)
-      link([.088,.434,.55],[.088,.329,.592],.011,0x3b4144)
-      link([.088,.329,.592],[.088,.232,.49],.023,ink)
-      link([.088,.205,.49],[.088,crank[1]-.08,.02],.011,0x3b4144)
-      for(const side of [-1,1]){
-        const y=crank[1]+side*.16*Math.cos(b.crank),z=.02+side*.16*Math.sin(b.crank)
-        link([side*.08,y,z],[side*.175,y,z],.026,ink)
+      const crank=[0,.365-drop,.055],seat=[0,.72-drop,.162],head=[0,.909,-.348]
+      const rearY=.374+(b.experimental?b.shock:0)
+      ring.position.y=crank[1];ring.position.z=crank[2]
+      for(const [part,mat] of drivetrain){
+        part.material=inspect?highlight:mat
+        if(part!==ring)part.position.y=part.userData.rest+rearY-.374
       }
-      const x=(r.lean||0)*.23,y=1.015-drop-(r.compression||0)*.15,z=.12-(r.weight||0)*.21
-      const hips=[x,y,z],chest=[x*1.2,y+.405,z-.32]
-      link(crank,seat,.064,orange);link(seat,head,.063,orange)
-      link(head,[0,.63-drop,-.19],.085,orange);link([0,.63-drop,-.19],crank,.087,orange)
-      link(seat,[0,.89-drop,.15],.03,ink)
-      oval([0,.91-drop,.15],.076,.035,.145,ink)
-      link([0,.51-drop,.05],[0,.7-drop,-.12],.044,ink)
-      for(let j=0;j<8;j++)oval([0,.525-drop+j*.021,.04-j*.019],.036,.013,.036,0xe45926).rotation.x=-.74
-      oval(hips,.181,.15,.146,ink)
-      link(hips,chest,.337,0x154658,.23)
-      oval(chest,.218,.13,.136,0x154658)
-      link([x,y+.042,z+.09],[x*1.2,y+.37,z-.19],.219,ink,.078)
-      link([x,y+.1,z+.074],[x*1.2,y+.32,z-.105],.024,lime,.024)
-      const hx=x*1.2,hy=y+.59,hz=z-.435
-      link(chest,[hx,hy,hz],.14,ink)
-      oval([hx,hy,hz],.145,.149,.18,0xf0edda)
-      oval([hx,hy-.018,hz-.015],.15,.068,.185,ink)
-      oval([hx,hy-.016,hz-.149],.129,.055,.065,0x167789)
-      oval([hx,hy-.097,hz-.118],.134,.045,.119,ink)
-      oval([hx,hy+.082,hz-.155],.157,.018,.139,lime).rotation.x=.15
+      const steel=0x88959c,black=0x10171d,carbon=0x25313a,paintwork=0x0b7378,cloth=0x144654
+      link([.088,crank[1]+.08,.055],[.088,rearY+.06,.55],.009,steel)
+      link([.088,rearY+.06,.55],[.088,rearY-.045,.592],.009,steel)
+      link([.088,rearY-.045,.592],[.088,rearY-.142,.49],.021,black)
+      link([.088,rearY-.169,.49],[.088,crank[1]-.08,.055],.009,steel)
+      const joint=[0,.76,-.395],bend=[0,.411-drop,-.048]
+      segment(beam,seat,head,paintwork,.058,.045)
+      segment(beam,joint,head,paintwork,.085,.092)
+      segment(beam,joint,bend,paintwork,.079,.102)
+      segment(beam,bend,crank,paintwork,.089,.095)
+      segment(beam,crank,seat,paintwork,.055,.065)
+      link([0,.68-drop,.15],[0,.816-drop,.189],.031,black)
+      oval([0,.822-drop,.175],.076,.028,.15,black).rotation.x=-.08
+      const anchor=[0,.505-drop,.076],mount=[0,.742,-.173]
+      link(anchor,mount,.047,black)
+      for(let j=0;j<10;j++){
+        const t=.13+j*.066
+        oval([0,anchor[1]+t*(mount[1]-anchor[1]),anchor[2]+t*(mount[2]-anchor[2])],.039,.008,.039,orange).rotation.x=-.8
+      }
+      const x=(r.lean||0)*.205,y=1.016-drop-(r.compression||0)*.137,z=.166-(r.weight||0)*.205
+      const hips=[x,y,z],chest=[x*1.1,y+.337+(r.compression||0)*.016,z*.58-.246]
+      oval(hips,.168,.124,.126,black)
+      const torso=segment(jersey,hips,chest,cloth)
+      // Shoulder yoke, race stripe and waist panel follow the spine.
+      for(const [shape,color] of [[yoke,white],[stripe,orange],[waist,black]]){
+        const part=item(shape,color)
+        part.position.copy(torso.position);part.quaternion.copy(torso.quaternion);part.scale.copy(torso.scale)
+      }
+      const hx=chest[0],hy=chest[1]+.174,hz=chest[2]-.136
+      link(chest,[hx,hy,hz],.139,black)
+      const helmet=item(shell,white)
+      helmet.position.set(hx,hy,hz)
+      const guard=item(chin,black);guard.position.copy(helmet.position)
+      oval([hx,hy-.008,hz],.148,.049,.184,black)
+      oval([hx,hy-.015,hz-.14],.126,.054,.058,0xf37827)
+      oval([hx,hy+.082,hz-.145],.157,.016,.157,carbon).rotation.x=.14
+      oval([hx,hy+.092,hz-.15],.15,.009,.15,white).rotation.x=.14
       for(const side of [-1,1]){
-        const rear=[side*.065,.374+(b.experimental?b.shock:0),.55]
-        link(rear,crank,.036,orange);link(rear,seat,.03,orange)
-        const pedal=[side*.124,.385-drop+side*.16*Math.cos(b.crank),.02+side*.16*Math.sin(b.crank)]
-        link(crank,pedal,.025,0x444a50)
-        const knee=[x*.54+side*.153,y-.235,pedal[2]-.18]
-        link([x+side*.09,y,z],knee,.149,ink);link(knee,pedal,.113,ink)
-        oval(knee,.078,.089,.08,0x27343e)
-        oval([pedal[0],pedal[1]+.025,pedal[2]-.018],.067,.057,.136,0x354454)
-        oval([pedal[0],pedal[1]-.009,pedal[2]-.018],.068,.023,.14,white)
-        const elbow=[x+side*.395,y+.18,z+.015]
-        const hand=new Vec(side*.414,.94,-.08).applyQuaternion(front.quaternion).add(front.position).toArray()
-        link([chest[0]+side*.155,chest[1],chest[2]],elbow,.124,0x154658)
-        oval(elbow,.065,.069,.07,ink)
-        link(elbow,hand,.094,ink)
-        oval([hx+side*.067,hy+.13,hz+.017],.021,.018,.075,ink)
+        for(const dz of [-.09,.064])oval([hx+side*.057,hy+.126,hz+dz],.014,.012,.048,black).rotation.x=dz*4.5
+        oval([hx+side*.13,hy-.038,hz-.034],.016,.055,.052,carbon)
+        oval([hx+side*.144,hy-.026,hz-.045],.006,.012,.012,orange)
+        const rear=[side*.07,rearY,.55],pivot=[side*.053,.465-drop,.085]
+        const rocker=[side*.054,.648-drop+(rearY-.374)*.36,.235]
+        segment(beam,rear,pivot,carbon,.027,.052)
+        segment(beam,rear,rocker,paintwork,.022,.032)
+        link(rocker,[side*.036,.611-drop,.077],.036,carbon)
+        for(const q of [pivot,rocker,rear])oval(q,.019,.025,.025,steel)
+        const pedal=[side*.126,crank[1]+side*.165*Math.cos(b.crank+Math.PI/2),crank[2]+side*.165*Math.sin(b.crank+Math.PI/2)]
+        link([side*.09,crank[1],crank[2]],[side*.09,pedal[1],pedal[2]],.029,black,.039)
+        link([side*.08,pedal[1],pedal[2]],[side*.18,pedal[1],pedal[2]],.021,orange)
+        const ankle=[pedal[0],pedal[1]+.082,pedal[2]+.06],hip=[x+side*.085,y,z]
+        const knee=hinge(hip,ankle,.422,.438,[side*.21,.12,-1])
+        segment(thigh,hip,knee,black)
+        segment(calf,knee,ankle,carbon)
+        oval([knee[0],knee[1],knee[2]-.027],.073,.087,.062,black)
+        const shoe=item(boot,ink);shoe.position.set(pedal[0],pedal[1]+.035,pedal[2])
+        oval([pedal[0],pedal[1]+.012,pedal[2]],.064,.018,.144,white)
+        const shoulder=[chest[0]+side*.158,chest[1]-.052,chest[2]+.028]
+        const hand=new Vec(side*.414,-.464,-.45).applyQuaternion(stock.quaternion).add(stock.position).applyQuaternion(front.quaternion).add(front.position)
+        const elbow=hinge(shoulder,hand.toArray(),.305,.29,[side*.38,-.39,.79])
+        segment(sleeve,shoulder,elbow,cloth)
+        segment(lower,elbow,hand.toArray(),black)
+        segment(armBand,shoulder,elbow,white)
+        oval(elbow,.061,.065,.064,black)
       }
     }
     return {root,update,ready,get status(){return failed?'Bike asset failed':bike?'':'Loading bike…'}}
   }
   function follow(camera,b){
-    const a=b.bearing+view.azimuth, h=view.height, dist=inspect?3.3:4.25
+    const a=b.bearing+view.azimuth, h=view.height, dist=inspect?3.3:3.93
     camera.position.set(b.x-dist*Math.sin(a)*Math.cos(h),b.y+1+dist*Math.sin(h),-b.s+dist*Math.cos(a)*Math.cos(h))
     camera.lookAt(b.x+.65*Math.sin(b.bearing),b.y+.88,-b.s-.65*Math.cos(b.bearing))
     camera.updateMatrixWorld()
@@ -219,7 +296,7 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
     let engine
     if(test){
       label.textContent='Loading Rapier…'
-      try{engine=await import('./experimental.js?v=rapier1')}
+      try{engine=await import('./experimental.js?v=handling2')}
       catch(error){label.textContent='Rapier unavailable · try Classic';console.error(error);return}
     }
     const surfaceHeight=test?engine.terrain:terrain
@@ -307,11 +384,11 @@ export function visuals({Scene,Group,Mesh,Geo,Attr,Mat,Light,Vec,Camera,Renderer
       guide.style.cssText+=';top:auto;bottom:12px;padding:8px 10px;font-size:11px;max-width:215px'
       lab.style.maxWidth='90vw'
     }
-    guide.innerHTML='<button style="cursor:pointer;color:#c5f332;font-weight:bold">PARTS GUIDE　·　P</button><div hidden><hr><b>Genova assets</b><br>Front wheel, fork, bars, levers and gloves. First person also uses the sleeves and partial frame.<br><br><b style="color:#ff995f">Orange highlights · stand-ins</b><br>Duplicated front wheel at the rear, frame, shock, cranks, drivetrain, helmet and rider body.<br><br><b>Still missing</b><br>A rigged rider, detailed rear assembly and animated chain.</div>'
+    guide.innerHTML='<button style="cursor:pointer;color:#c5f332;font-weight:bold">PARTS GUIDE　·　P</button><div hidden><hr><b>Genova assets</b><br>Front wheel, fork, bars, levers and gloves. First person also uses the sleeves and partial frame.<br><br><b style="color:#ff995f">Orange highlights · stand-ins</b><br>Duplicated front wheel at the rear, frame, shock, cranks, drivetrain, helmet and rider body.<br><br><b>Still missing</b><br>A scanned rider, detailed rear hub and moving chain links.</div>'
     document.body.append(guide)
     const toggle=()=>{
       inspect=!inspect;guide.lastChild.hidden=!inspect
-      if(inspect){view.third=true;view.azimuth=-1.18;view.height=.18}
+      if(inspect){view.third=true;view.azimuth=-1.36;view.height=.15}
       else {view.azimuth=0;view.height=.32}
       guide.firstChild.blur()
     }

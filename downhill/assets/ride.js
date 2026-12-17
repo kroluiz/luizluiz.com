@@ -16,9 +16,9 @@ export function sample(keys, pad, deadzone) {
   const sprint = button(2) || key('ShiftLeft','ShiftRight')
   return {
     steer: key('KeyD','ArrowRight') - key('KeyA','ArrowLeft') || stick(0),
-    weight: key('KeyI') - key('KeyK') || -stick(1),
+    weight: key('KeyI') - key('KeyK') || -stick(3),
     lean: key('KeyL') - key('KeyJ') || stick(2),
-    compression: key('KeyU') - key('KeyO') || stick(3),
+    compression: key('KeyU') - key('KeyO') || stick(1),
     front, rear, brake, sprint,
     pedal: !brake && (sprint || button(0) || key('KeyW','ArrowUp'))
   }
@@ -94,8 +94,8 @@ export function controls() {
       const pct = x => String(Math.round((x || 0)*100)).padStart(4)
       draw(input,rate,[
         (pad ? 'GAMEPAD' : 'KEYBOARD') + '   [ ] deadzone '+pct(zone)+'%   H hide',
-        'Steer '+pct(input.steer)+'   Forward '+pct(input.weight),
-        'Lean  '+pct(input.lean)+'   Compress'+pct(input.compression),
+        'Steer '+pct(input.steer)+'   Compress'+pct(input.compression),
+        'Lean  '+pct(input.lean)+'   Forward '+pct(input.weight),
         'Brake F/R '+pct(input.front)+' / '+pct(input.rear)+' %',
         'Load  F/R '+pct(bike?.frontLoad)+' / '+pct(bike?.rearLoad)+' %',
         (bike?.experimental?'Grip use  ':'Skid  F/R ')+pct(bike?.frontSkid)+' / '+pct(bike?.rearSkid)+' %',
@@ -137,8 +137,8 @@ function instruments(hud){
       c.beginPath();c.arc(x+h*scale,54+v*scale,4.5,0,Math.PI*2);c.fill()
       c.fillText(value,x,104)
     }
-    dial(48,'STEER',input.steer,-input.weight,'#8ee7ff',Math.round(input.steer*100)+'%')
-    dial(150,'LEAN',input.lean,input.compression,'#ffbf72',Math.round(input.lean*100)+'%')
+    dial(48,'STEER',input.steer,input.compression,'#8ee7ff',Math.round(input.steer*100)+'%')
+    dial(150,'LEAN',input.lean,-input.weight,'#ffbf72',Math.round(input.lean*100)+'%')
     dial(252,'TURN',rate/90,0,'#caff66',Math.round(rate/90*100)+'% '+Math.round(rate)+'°/s')
   }
 }
